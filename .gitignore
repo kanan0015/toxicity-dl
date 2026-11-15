@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# Raw TDC downloads: ~7 MB, fetched automatically on first run, and third-party
+# data that does not belong in this repository.
+# The leading slash anchors this to the repository root. Without it the pattern
+# also matches src/toxdl/data/, which silently excludes the entire data module.
+/data/
+
+# Model weights.
+checkpoints/
+*.pt
+*.ckpt
+
+# Results ARE tracked, deliberately. They are small (~2 MB), they are what the
+# report is built from, and results/preds/ lets a collaborator reproduce every
+# downstream analysis -- paired comparisons, ensembles, calibration,
+# risk-coverage curves -- without a GPU or a 15-minute re-run.

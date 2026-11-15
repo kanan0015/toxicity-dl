@@ -1,0 +1,25 @@
+# Core
+numpy<2.0
+pandas
+pyyaml
+tqdm
+
+# Chemistry + benchmark
+rdkit
+PyTDC
+
+# Classical baseline
+scikit-learn
+xgboost
+
+# Deep learning
+# NOTE: install torch FIRST, matched to your CUDA version, then the rest.
+#   pip install torch --index-url https://download.pytorch.org/whl/cu124
+torch
+torch_geometric
+transformers
+tokenizers
+
+# Analysis / figures
+matplotlib
+scipy
