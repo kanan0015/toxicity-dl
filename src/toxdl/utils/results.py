@@ -44,12 +44,19 @@ def ensure_dirs() -> None:
     os.makedirs(PREDS_DIR, exist_ok=True)
 
 
-def pred_path(task: str, model: str, seed: int) -> str:
-    """One file per (task, model, seed). Model names are slugified because
-    'morgan+xgboost' contains characters that are awkward in filenames.
+def pred_path(task: str, model: str, seed: int, split: str = "test") -> str:
+    """One file per (task, model, seed, split). Model names are slugified
+    because 'morgan+xgboost' contains characters awkward in filenames.
+
+    The test split keeps its original unsuffixed filename, so every file
+    written before this argument existed is still found by the same call.
+    Validation predictions get a suffix, and they exist for one reason:
+    fitting a calibration on the test set is not calibration, it is cheating,
+    so any temperature or sigma scale has to come from a held-out split.
     """
     slug = model.replace("+", "-").replace(" ", "-")
-    return os.path.join(PREDS_DIR, f"{task}__{slug}__seed{seed}.csv")
+    suffix = "" if split == "test" else f"__{split}"
+    return os.path.join(PREDS_DIR, f"{task}__{slug}__seed{seed}{suffix}.csv")
 
 
 def save_predictions(
@@ -59,27 +66,43 @@ def save_predictions(
     smiles: list[str],
     y_true: np.ndarray,
     y_pred: np.ndarray,
+    extra: dict[str, np.ndarray] | None = None,
+    split: str = "test",
 ) -> str:
     """Persist per-molecule test predictions.
 
     These are what make the paired model comparison and the whole abstention
     analysis possible without retraining anything, so they are written on every
     run rather than regenerated on demand.
+
+    ``extra`` adds further per-molecule columns -- ``y_sigma`` for a model that
+    predicts its own spread, for instance. Extra columns are additive, so files
+    written before a column existed stay readable and nothing that reads
+    ``y_pred`` needs to know about them.
     """
     ensure_dirs()
-    path = pred_path(task, model, seed)
-    pd.DataFrame(
-        {
-            "smiles_canonical": smiles,
-            "y_true": np.asarray(y_true, dtype=float),
-            "y_pred": np.asarray(y_pred, dtype=float),
-        }
-    ).to_csv(path, index=False)
+    path = pred_path(task, model, seed, split=split)
+    frame = {
+        "smiles_canonical": smiles,
+        "y_true": np.asarray(y_true, dtype=float),
+        "y_pred": np.asarray(y_pred, dtype=float),
+    }
+    for name, values in (extra or {}).items():
+        values = np.asarray(values, dtype=float)
+        if len(values) != len(frame["y_pred"]):
+            raise ValueError(
+                f"extra column {name!r} has {len(values)} values for "
+                f"{len(frame['y_pred'])} molecules"
+            )
+        frame[name] = values
+    pd.DataFrame(frame).to_csv(path, index=False)
     return path
 
 
-def load_predictions(task: str, model: str, seed: int) -> pd.DataFrame:
-    return pd.read_csv(pred_path(task, model, seed))
+def load_predictions(
+    task: str, model: str, seed: int, split: str = "test"
+) -> pd.DataFrame:
+    return pd.read_csv(pred_path(task, model, seed, split=split))
 
 
 def summarise(runs: pd.DataFrame) -> pd.DataFrame:
@@ -116,3 +139,35 @@ def load_runs(filenames: list[str] | None = None) -> pd.DataFrame:
     if not frames:
         return pd.DataFrame(columns=RUN_COLUMNS)
     return pd.concat(frames, ignore_index=True)
+
+
+def load_member_predictions(
+    task: str, model: str, seeds: list[int], column: str = "y_pred"
+) -> pd.DataFrame:
+    """Every seed's test predictions for one model, aligned on canonical SMILES.
+
+    Returns a frame indexed by canonical SMILES with one ``seed{n}`` column per
+    seed plus ``y_true``. ``column`` selects which per-molecule quantity to
+    gather -- the prediction by default, or ``y_sigma`` for a model that
+    predicts its own spread.
+
+    Joining on the molecule rather than trusting row order is the whole point.
+    Two runs of the same pipeline do produce the same order today, but that
+    assumption breaking would silently corrupt every paired statistic and
+    every ensemble built downstream, with nothing raising.
+
+    This lives here, not in a script, because the paired comparison and the
+    uncertainty analysis both need it and two copies of a join is how two
+    analyses end up disagreeing about what "the test set" is.
+    """
+    frames = [
+        load_predictions(task, model, seed)
+        .set_index("smiles_canonical")[column]
+        .rename(f"seed{seed}")
+        for seed in seeds
+    ]
+    truth = (
+        load_predictions(task, model, seeds[0])
+        .set_index("smiles_canonical")["y_true"]
+    )
+    return pd.concat(frames + [truth], axis=1).dropna()
