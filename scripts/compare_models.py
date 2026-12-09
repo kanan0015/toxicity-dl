@@ -30,31 +30,25 @@ import pandas as pd
 
 from toxdl.data.tdc_loader import TASKS
 from toxdl.eval.metrics import bootstrap_ci, paired_bootstrap, score
-from toxdl.utils.results import RESULTS_DIR, load_predictions, load_runs, summarise
+from toxdl.utils.results import (
+    RESULTS_DIR,
+    load_member_predictions,
+    load_runs,
+    summarise,
+)
 
 SEEDS = [1, 2, 3, 4, 5]
 MODELS = ["morgan+xgboost", "gnn"]
 
 
 def aligned_predictions(task_key: str, model: str) -> tuple[pd.DataFrame, np.ndarray]:
-    """Per-seed predictions for one model, aligned on canonical SMILES.
+    """Per-seed predictions aligned on canonical SMILES.
 
-    Joining on the molecule rather than trusting row order is the whole point.
-    Two runs of the same pipeline do produce the same order here, but an
-    assumption that silently breaks would corrupt every paired statistic below
-    without raising anything.
+    Thin wrapper kept so this script reads the same as before; the join itself
+    lives in the results store so the uncertainty analysis uses the identical
+    one.
     """
-    frames = []
-    for seed in SEEDS:
-        df = load_predictions(task_key, model, seed)
-        frames.append(
-            df.set_index("smiles_canonical")["y_pred"].rename(f"seed{seed}")
-        )
-
-    truth = load_predictions(task_key, model, SEEDS[0]).set_index("smiles_canonical")[
-        "y_true"
-    ]
-    wide = pd.concat(frames + [truth], axis=1).dropna()
+    wide = load_member_predictions(task_key, model, SEEDS)
     return wide, wide["y_true"].to_numpy()
 
 

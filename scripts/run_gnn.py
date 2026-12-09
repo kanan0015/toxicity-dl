@@ -19,19 +19,31 @@ import torch
 from torch_geometric.loader import DataLoader
 
 from toxdl.data.graphs import frame_to_graphs
+from toxdl.data.multitask import filter_held_out
 from toxdl.data.standardize import assert_no_leakage, standardize_splits
 from toxdl.data.tdc_loader import TASKS, load_task
 from toxdl.eval.metrics import bootstrap_ci, minimum_detectable_gap, score
 from toxdl.models.gnn import build_model
-from toxdl.train.loop import TrainConfig, predict, train_model
+from toxdl.train.loop import TrainConfig, predict, predict_sigma, train_model
 from toxdl.train.seeding import device, set_seed
 from toxdl.utils.results import RESULTS_DIR, ensure_dirs, save_predictions, summarise
 
 SEEDS = [1, 2, 3, 4, 5]
 MODEL_NAME = "gnn"
+GAUSSIAN_MODEL_NAME = "gnn-gaussian"
+FILTERED_SUFFIX = "-filtered"
+"""Marks the control run: same model, trained only on molecules the
+multi-task pool was also allowed to see. See --leak-filtered in main()."""
 
 
-def run_one(task, seed: int, dev, verbose: bool = False) -> dict:
+def run_one(
+    task,
+    seed: int,
+    dev,
+    verbose: bool = False,
+    head: str = "point",
+    leak_filtered: bool = False,
+) -> dict:
     """One (task, seed) run, end to end."""
     set_seed(seed)
 
@@ -39,6 +51,20 @@ def run_one(task, seed: int, dev, verbose: bool = False) -> dict:
     train, valid, test, _ = standardize_splits(
         train, valid, test, task_key=task.key, kind=task.kind
     )
+
+    # The control for the multi-task comparison. The multi-task pool cannot
+    # contain any task's test molecule, which costs it training data this task
+    # was entitled to -- 16% of DILI's. Re-running the single-task model on the
+    # same reduced data is what separates "sharing an encoder helped" from
+    # "the other model just had less to learn from".
+    n_leak_dropped = 0
+    if leak_filtered:
+        train, n_leak_dropped = filter_held_out(train)
+        valid, n_valid_dropped = filter_held_out(valid)
+        print(
+            f"  leak filter: train -{n_leak_dropped} valid -{n_valid_dropped} "
+            f"-> train={len(train)} valid={len(valid)}"
+        )
 
     leaked = assert_no_leakage(train, test)
     if leaked:
@@ -68,7 +94,10 @@ def run_one(task, seed: int, dev, verbose: bool = False) -> dict:
     batch_size = 32 if len(g_train) < 1000 else 128
     config = TrainConfig(batch_size=batch_size)
 
-    model = build_model(task.kind)
+    model_name = GAUSSIAN_MODEL_NAME if head == "gaussian" else MODEL_NAME
+    if leak_filtered:
+        model_name += FILTERED_SUFFIX
+    model = build_model(task.kind, heteroscedastic=(head == "gaussian"))
     history = train_model(
         model,
         g_train,
@@ -79,6 +108,7 @@ def run_one(task, seed: int, dev, verbose: bool = False) -> dict:
         device=dev,
         config=config,
         verbose=verbose,
+        head=head,
     )
 
     test_loader = DataLoader(g_test, batch_size=256, shuffle=False)
@@ -89,21 +119,65 @@ def run_one(task, seed: int, dev, verbose: bool = False) -> dict:
         mean=model._target_mean,
         std=model._target_std,
         kind=task.kind,
+        head=head,
     )
 
     value = score(y_test, preds, task.metric)
     lo, hi, width = bootstrap_ci(y_test, preds, task.metric, seed=seed)
     mdg = minimum_detectable_gap(y_test, preds, task.metric, seed=seed)
 
+    extra = None
+    if head == "gaussian":
+        sigma = predict_sigma(model, test_loader, dev, std=model._target_std)
+        # The per-molecule spread the model claims. This is the aleatoric
+        # signal LD50 did not have: a point head emits a number with no
+        # opinion about its own reliability.
+        extra = {"y_sigma": sigma}
+
     save_predictions(
-        task.key, MODEL_NAME, seed, test["smiles_canonical"].tolist(), y_test, preds
+        task.key,
+        model_name,
+        seed,
+        test["smiles_canonical"].tolist(),
+        y_test,
+        preds,
+        extra=extra,
     )
+
+    # Validation predictions from the *same* trained model, which is what any
+    # calibration has to be fitted on. Fitting a sigma scale or a temperature
+    # on the test set is not calibration, and fitting it on a differently
+    # seeded re-run is worse -- it looks rigorous and silently mismatches the
+    # model being corrected.
+    valid_loader = DataLoader(g_valid, batch_size=256, shuffle=False)
+    valid_preds, y_valid = predict(
+        model, valid_loader, dev,
+        mean=model._target_mean, std=model._target_std,
+        kind=task.kind, head=head,
+    )
+    valid_extra = None
+    if head == "gaussian":
+        valid_extra = {
+            "y_sigma": predict_sigma(model, valid_loader, dev, std=model._target_std)
+        }
+    valid_smiles = valid["smiles_canonical"].tolist()
+    if len(valid_smiles) == len(valid_preds):
+        save_predictions(
+            task.key, model_name, seed, valid_smiles, y_valid, valid_preds,
+            extra=valid_extra, split="valid",
+        )
+    else:
+        print(
+            f"  !! validation featurisation dropped molecules "
+            f"({len(valid_smiles)} smiles vs {len(valid_preds)} predictions); "
+            f"validation predictions not saved"
+        )
 
     n_params = sum(p.numel() for p in model.parameters())
 
     return {
         "task": task.key,
-        "model": MODEL_NAME,
+        "model": model_name,
         "seed": seed,
         "metric": task.metric,
         "value": value,
@@ -115,10 +189,14 @@ def run_one(task, seed: int, dev, verbose: bool = False) -> dict:
         "best_valid": history.best_valid,
         "epochs_run": len(history.train_loss),
         "stopped_early": history.stopped_early,
+        "valid_nll": history.valid_nll[history.best_epoch]
+        if history.valid_nll
+        else float("nan"),
         "n_params": n_params,
         "n_train": len(g_train),
         "n_valid": len(g_valid),
         "n_test": len(g_test),
+        "dropped_by_leak_guard": n_leak_dropped,
         "leaked_molecules": leaked,
     }
 
@@ -128,7 +206,32 @@ def main() -> None:
     parser.add_argument("--tasks", nargs="*", default=list(TASKS))
     parser.add_argument("--seeds", nargs="*", type=int, default=SEEDS)
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument(
+        "--head",
+        choices=["point", "gaussian"],
+        default="point",
+        help="gaussian trains a predicted-variance head (regression only)",
+    )
+    parser.add_argument(
+        "--leak-filtered",
+        action="store_true",
+        help="control run: drop training molecules held out by any task's test "
+        "split, matching what the multi-task pool was allowed to see",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="basename for the runs CSV; defaults to gnn / gnn_gaussian",
+    )
     args = parser.parse_args()
+
+    if args.head == "gaussian":
+        skipped = [k for k in args.tasks if TASKS[k].kind != "regression"]
+        if skipped:
+            print(f"skipping (Gaussian head is regression only): {skipped}")
+        args.tasks = [k for k in args.tasks if TASKS[k].kind == "regression"]
+        if not args.tasks:
+            raise SystemExit("no regression tasks selected")
 
     ensure_dirs()
     dev = device()
@@ -139,7 +242,14 @@ def main() -> None:
         task = TASKS[key]
         print(f"\n=== {task.key} ({task.kind}, {task.metric}) ===")
         for seed in args.seeds:
-            row = run_one(task, seed, dev, verbose=args.verbose)
+            row = run_one(
+                task,
+                seed,
+                dev,
+                verbose=args.verbose,
+                head=args.head,
+                leak_filtered=args.leak_filtered,
+            )
             runs.append(row)
             print(
                 f"    seed={seed}  {task.metric}={row['value']:.4f}  "
@@ -147,11 +257,14 @@ def main() -> None:
                 f"best_epoch={row['best_epoch']}/{row['epochs_run']}"
             )
 
+    stem = args.out or ("gnn_gaussian" if args.head == "gaussian" else "gnn")
+    if args.leak_filtered and not args.out:
+        stem += "_filtered"
     runs_df = pd.DataFrame(runs)
-    runs_df.to_csv(f"{RESULTS_DIR}/gnn_runs.csv", index=False)
+    runs_df.to_csv(f"{RESULTS_DIR}/{stem}_runs.csv", index=False)
 
     summary = summarise(runs_df)
-    summary.to_csv(f"{RESULTS_DIR}/gnn_summary.csv", index=False)
+    summary.to_csv(f"{RESULTS_DIR}/{stem}_summary.csv", index=False)
 
     pd.set_option("display.width", 200)
     pd.set_option("display.max_columns", 50)
