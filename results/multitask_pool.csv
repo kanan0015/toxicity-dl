@@ -1,0 +1,6 @@
+seed,n_held_out_molecules,dropped_train_herg,dropped_valid_herg,dropped_train_ames,dropped_valid_ames,dropped_train_dili,dropped_valid_dili,dropped_train_ld50,dropped_valid_ld50,dropped_valid_seen_in_train,n_train_pool,n_valid_pool,n_train_labelled_herg,n_valid_labelled_herg,n_train_labelled_ames,n_valid_labelled_ames,n_train_labelled_dili,n_valid_labelled_dili,n_train_labelled_ld50,n_valid_labelled_ld50
+1,3039,14,2,108,13,52,0,93,47,143,9641,1344,439,60,4968,670,272,23,5055,612
+2,3039,11,5,121,0,45,7,89,51,562,9503,1482,440,55,4421,804,285,26,5052,598
+3,3039,13,3,105,16,44,8,140,0,562,8806,2179,438,59,4969,623,286,23,3806,1475
+4,3039,16,0,102,19,42,10,106,34,142,9650,1335,434,66,4979,660,288,22,5037,610
+5,3039,14,2,95,26,45,7,140,0,465,9110,1875,438,61,4980,640,285,29,4198,1147
