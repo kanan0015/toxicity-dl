@@ -2,8 +2,8 @@
 
 Deep Learning course project (KU Leuven). Compares a message-passing GNN, a
 pretrained SMILES transformer, and a fingerprint baseline on four TDC ADMET
-toxicity tasks, and asks whether ensemble disagreement identifies predictions
-that should not be trusted.
+toxicity tasks, then asks the question that matters once no architecture wins:
+given a prediction, can the model tell us whether to trust it?
 
 ## Start here
 
@@ -11,14 +11,58 @@ that should not be trusted.
 |-------------|------|
 | The short version of what we found | [`results/FINDINGS.md`](results/FINDINGS.md) |
 | The written-up version | [`report/intermediate_report.pdf`](report/intermediate_report.pdf) |
-| The decisions that need defending | `src/toxdl/data/standardize.py` and `src/toxdl/eval/metrics.py` |
-| To re-run everything | the four commands under *Reproducing* below |
+| The main experiment | [`scripts/run_uncertainty.py`](scripts/run_uncertainty.py) — trains nothing, runs in a minute |
+| The decisions that need defending | `src/toxdl/data/standardize.py`, `src/toxdl/eval/metrics.py`, `src/toxdl/eval/selective.py`, `src/toxdl/data/multitask.py` |
+| Why a control run can reverse a result | [`results/FINDINGS.md`](results/FINDINGS.md) findings 18–19 |
+| To re-run everything | the commands under *Reproducing* below |
 
-Headline: on three of the four benchmarks a paired bootstrap cannot resolve any
-difference between a graph network and a fingerprint baseline, and on hERG the
-entire published leaderboard fits inside one model's confidence interval. The
-project's weight therefore sits on the uncertainty and abstention analysis
-rather than on the architecture comparison.
+Headline, in two parts.
+
+**The architecture comparison does not resolve.** All three families are now
+in — fingerprint baseline, message-passing GNN, and ChemBERTa-2 pretrained on
+77 million molecules. On three of the four benchmarks **not one of the three
+pairwise comparisons resolves**; every confidence interval straddles zero. On
+hERG the entire published leaderboard fits inside one model's interval. On the
+one task where the evidence does resolve, the pretrained transformer is
+significantly the *worst* of the three.
+
+**And it survives tuning.** Every family got an identical search budget — 81
+configurations, 8 random trials, selection on validation only. Tuning helped
+6 of 12 task × family cells and hurt the other 6, and the deep models did not
+close the hERG gap; it widened. "The GNN only lost because it was untuned" is
+answered.
+
+**And it survives multiple-testing correction.** Across all 24 model
+comparisons under Holm–Bonferroni, six survive — and every one of them is
+"ChemBERTa is worse on LD50" or a ChemBERTa-MTR result. *Nothing* separates
+any two architectures on hERG, Ames or DILI, before or after correction. The
+largest uncorrected effects came from swapping pretrained weights rather than
+architectures, but on 96–124 molecules even those do not confirm.
+
+**Abstention is worth more than architecture.** Letting the model decline the
+half of the molecules it is least sure about cuts the error rate by 47–88% on
+the three classification tasks. No architecture difference on those three
+tasks resolves at all; abstention on LD50 is worth 0.051 MAE where the largest
+surviving architecture effect on that task is ChemBERTa being 0.060 *worse*.
+
+And a negative result against the proposal's own premise: **ensemble
+disagreement is the worst of the three trust signals tested**, losing to the
+plain predicted probability in 18 of 18 paired comparisons — 32 of 36 once
+three more ensembles are added, with 20 of 24 significant contests surviving
+Holm-Bonferroni. It only becomes informative when the members differ by more
+than a random seed.
+
+What does work is a model that states its own uncertainty. On LD50, giving the
+GNN a Gaussian likelihood head cuts MAE by **29% at half coverage** where the
+best previous signal managed 8% — for 129 extra parameters and no measurable
+loss of accuracy.
+
+And a limit worth stating as loudly as the result: calibrating that head's
+error bars on a validation split lifts their coverage from 82.5% to 91.3%, but
+**not to 95%** — on the split it was fitted on it reaches 95.0% exactly. The
+3.5-point shortfall is transfer, not mis-fitting. The *ordering* of which
+predictions to distrust carries over to new chemistry; the stated *magnitude*
+does not.
 
 ## The one invariant
 
@@ -38,24 +82,39 @@ src/toxdl/
               standardize.py    canonicalisation, dedup, parse-failure report
               featurize.py      fingerprints / graphs / tokens (same input set)
               datasets.py       torch + PyG Dataset wrappers
+              multitask.py      pooled four-task set + cross-task leakage guard
+              tokens.py         SMILES -> token batches for the shared loop
   models/     base.py           common interface all models implement
               baseline_xgb.py   Morgan + XGBoost
-              gnn.py            message-passing network (single-task)
+              gnn.py            message-passing network; optional Gaussian head
+              chemberta.py      ChemBERTa-2 fine-tuning (MLM or MTR checkpoint)
               multitask.py      shared GNN encoder, four heads
-              chemberta.py      ChemBERTa-2 fine-tuning
               fusion.py         concatenated graph + transformer embeddings
   train/      loop.py           one training loop, model-agnostic
+              multitask_loop.py masked four-task loss, combined-skill stopping
               seeding.py        reproducibility
               ensemble.py       N-member ensembles, member-level predictions
   eval/       metrics.py        AUROC / MAE + bootstrap CIs over the test set
               uncertainty.py    epistemic vs aleatoric, distance-to-train baseline
-              selective.py      risk-coverage curves, AURC, calibration
+              selective.py      risk-coverage curves, AURC, calibration, chance bar
   utils/      results.py        the single results store
 configs/      tasks/*.yaml      one file per dataset
               models/*.yaml     one file per model family
 scripts/      run_baseline.py   fingerprint baseline, all tasks x all seeds
               run_gnn.py        single-task GNN, all tasks x all seeds
+                                --head gaussian   predicted-variance head
+                                --leak-filtered   control for the multi-task run
+              run_multitask.py  shared-encoder GNN, one model for four tasks
+              run_chemberta.py  ChemBERTa-2, all tasks x all seeds
               compare_models.py paired bootstrap, seed ensembles, figure
+              compare_multitask.py  multi-task vs single-task and vs the control
+              compare_families.py   all three families, pairwise + figure
+              multiple_testing.py   Holm-Bonferroni over every claim
+              temperature_sensitivity.py  does calibration change the ranking?
+              recalibrate_sigma.py  fit LD50's error bars on validation
+              tune.py               matched-budget search, 81 configs per family
+              run_tuned.py          evaluate the winners on test
+              run_uncertainty.py selective prediction; reads preds/, trains nothing
               build_report.py   PDF built from results/*.csv
 slurm/        sweep.slurm       VSC array job over the full grid
 ```
@@ -65,9 +124,25 @@ slurm/        sweep.slurm       VSC array job over the full grid
 ```bash
 python scripts/run_baseline.py     # -> results/baseline_runs.csv  + preds/
 python scripts/run_gnn.py          # -> results/gnn_runs.csv       + preds/
+python scripts/run_gnn.py --head gaussian --tasks ld50   # predicted-variance head
+python scripts/run_multitask.py    # -> results/multitask_runs.csv  + preds/
+python scripts/run_gnn.py --leak-filtered   # the control findings 18-19 turn on
+python scripts/run_chemberta.py    # -> results/chemberta_runs.csv   + preds/
 python scripts/compare_models.py   # -> paired/ensemble tables + figure
+python scripts/compare_families.py # -> three-family comparison + figure
+python scripts/multiple_testing.py # -> which claims survive correction
+python scripts/temperature_sensitivity.py  # -> calibration vs ranking quality
+python scripts/recalibrate_sigma.py        # -> calibrated LD50 intervals
+python scripts/tune.py                     # -> matched-budget search (~23 min)
+python scripts/run_tuned.py                # -> tuned winners on test (~16 min)
+python scripts/compare_multitask.py # -> multi-task contrasts, confounded and clean
+python scripts/run_uncertainty.py  # -> uncertainty/selective tables + figure
 python scripts/build_report.py     # -> report/intermediate_report.pdf
 ```
+
+The first two need a GPU and about fifteen minutes. The rest read
+`results/preds/` and run on any laptop in under a minute, so the whole
+uncertainty analysis can be re-derived without retraining anything.
 
 Per-molecule test predictions land in `results/preds/`, keyed on canonical
 SMILES. Everything downstream — paired model comparison, ensembles,
@@ -80,7 +155,12 @@ retraining.
 |-------|-------------|
 | 13/11 | Data pipeline, fingerprint baseline, single-task GNN on all four tasks — **done 15/11** |
 | 18/11 | Intermediate discussion with coach |
-| 15/12 | Poster: ChemBERTa, multi-task GNN, ensembles of both |
+| 28/11 | Uncertainty and abstention analysis on both families — **done** |
+| 29/11 | Gaussian-likelihood head, giving regression an uncertainty — **done** |
+| 01/12 | Multi-task GNN + matched control — **done**, and it is a negative result |
+| 01/12 | ChemBERTa-2 fine-tuned on all four tasks — **done**; beats nothing |
+| 02/12 | Multiple-testing correction, temperature sweep, sigma recalibration — **done** |
+| 15/12 | Poster: all three families, ensembles, the trust analysis |
 | 16/12 | Poster session — **write down every piece of feedback** |
 | 04/01 | Report: trust analysis, fusion, poster feedback addressed |
 
