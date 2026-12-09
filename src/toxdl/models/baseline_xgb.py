@@ -14,7 +14,7 @@ import numpy as np
 from xgboost import XGBClassifier, XGBRegressor
 
 
-def build_model(kind: str, seed: int, early_stopping_rounds: int | None = 50):
+def build_model(kind: str, seed: int, early_stopping_rounds: int | None = 50, **overrides):
     """Construct an XGBoost model for a classification or regression task.
 
     Hyperparameters are deliberately modest and identical across tasks. Once
@@ -34,6 +34,10 @@ def build_model(kind: str, seed: int, early_stopping_rounds: int | None = 50):
         n_jobs=-1,
         early_stopping_rounds=early_stopping_rounds,
     )
+    # Overrides exist for the matched-budget search promised in the docstring
+    # above. Defaults are unchanged, so every result produced before the search
+    # existed is reproduced bit for bit by calling this with no overrides.
+    common.update(overrides)
 
     if kind == "classification":
         return XGBClassifier(eval_metric="auc", **common)
@@ -48,6 +52,7 @@ def fit_predict(
     X_test: np.ndarray,
     kind: str,
     seed: int,
+    params: dict | None = None,
 ) -> tuple[np.ndarray, int]:
     """Train on train, early-stop on valid, predict on test.
 
@@ -62,7 +67,7 @@ def fit_predict(
     so early stopping there is noisy. The best_iteration returned here is what
     lets you see that happening instead of guessing.
     """
-    model = build_model(kind, seed=seed)
+    model = build_model(kind, seed=seed, **(params or {}))
     model.fit(X_train, y_train, eval_set=[(X_valid, y_valid)], verbose=False)
 
     if kind == "classification":
