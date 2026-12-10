@@ -14,17 +14,39 @@ given a prediction, can the model tell us whether to trust it?
 | The main experiment | [`scripts/run_uncertainty.py`](scripts/run_uncertainty.py) — trains nothing, runs in a minute |
 | The decisions that need defending | `src/toxdl/data/standardize.py`, `src/toxdl/eval/metrics.py`, `src/toxdl/eval/selective.py`, `src/toxdl/data/multitask.py` |
 | Why a control run can reverse a result | [`results/FINDINGS.md`](results/FINDINGS.md) findings 18–19 |
+| The result that turns the null into a finding | [`results/FINDINGS.md`](results/FINDINGS.md) findings 29–30 |
 | To re-run everything | the commands under *Reproducing* below |
 
 Headline, in two parts.
 
-**The architecture comparison does not resolve.** All three families are now
-in — fingerprint baseline, message-passing GNN, and ChemBERTa-2 pretrained on
-77 million molecules. On three of the four benchmarks **not one of the three
-pairwise comparisons resolves**; every confidence interval straddles zero. On
-hERG the entire published leaderboard fits inside one model's interval. On the
-one task where the evidence does resolve, the pretrained transformer is
-significantly the *worst* of the three.
+**The architecture comparison does not resolve on the benchmarks — and we
+showed that this is a fact about the benchmarks, not about the models.** All
+three families are in: fingerprint baseline, message-passing GNN, and
+ChemBERTa-2 pretrained on 77 million molecules. On three of the four
+benchmarks **not one of the three pairwise comparisons resolves**; every
+confidence interval straddles zero. On hERG the entire published leaderboard
+fits inside one model's interval.
+
+That leaves an ambiguity no further statistics on those four tasks can settle:
+are the families alike, or are 124 test molecules too few to see the
+difference? So we re-ran the same endpoint on **`herg_karim`, 13,268 molecules
+with a 2,654-molecule scaffold test split** — same code, same protocol, same
+seeds, 21× the test set and a 95% interval 6.5× narrower. The answer is both:
+
+- **Morgan fingerprints and the GNN are genuinely equivalent**: +0.0002,
+  95% CI [−0.009, +0.009]. The interval *excludes* the 0.052 gap the
+  benchmark appeared to show. This is a measured tie, not a shrug.
+- **ChemBERTa-2 is genuinely worse**, by 0.036 — 5 of 5 seeds, p = 0.0006
+  after Holm. A 3.4M-parameter pretrained transformer loses to Morgan
+  fingerprints and gradient boosting, and is also the worst calibrated
+  (ECE 0.116 against the baseline's 0.027).
+- **Pooling all three families beats every single one of them** (AUROC
+  0.8655 vs 0.8583), which is the project's one actionable recommendation.
+
+One trap worth knowing: **92 of the 124 benchmark hERG test molecules are
+inside `herg_karim`.** Training on the larger set and scoring on the benchmark
+would leak 74% of that test set. The two are reported as separate experiments
+and never pooled.
 
 **And it survives tuning.** Every family got an identical search budget — 81
 configurations, 8 random trials, selection on validation only. Tuning helped
@@ -84,6 +106,7 @@ src/toxdl/
               datasets.py       torch + PyG Dataset wrappers
               multitask.py      pooled four-task set + cross-task leakage guard
               tokens.py         SMILES -> token batches for the shared loop
+              herg_karim.py     the 13,268-molecule scaling set + its fixed split
   models/     base.py           common interface all models implement
               baseline_xgb.py   Morgan + XGBoost
               gnn.py            message-passing network; optional Gaussian head
@@ -95,6 +118,7 @@ src/toxdl/
               seeding.py        reproducibility
               ensemble.py       N-member ensembles, member-level predictions
   eval/       metrics.py        AUROC / MAE + bootstrap CIs over the test set
+              correction.py     Holm-Bonferroni + the bootstrap resolution floor
               uncertainty.py    epistemic vs aleatoric, distance-to-train baseline
               selective.py      risk-coverage curves, AURC, calibration, chance bar
   utils/      results.py        the single results store
@@ -115,8 +139,13 @@ scripts/      run_baseline.py   fingerprint baseline, all tasks x all seeds
               tune.py               matched-budget search, 81 configs per family
               run_tuned.py          evaluate the winners on test
               run_uncertainty.py selective prediction; reads preds/, trains nothing
+              run_scaling.py    the three families on herg_karim (13,268 molecules)
+                                one --families per process: 15 GB laptop
+              compare_scaling.py    does a 21x larger test set resolve it?
+              uncertainty_scaling.py  abstention at 2,654 test molecules
+              fit_temperature.py    a temperature fitted on held-out data
+              figure_scaling.py     the scaling figures, report + poster variants
               build_report.py   PDF built from results/*.csv
-slurm/        sweep.slurm       VSC array job over the full grid
 ```
 
 ## Reproducing the current results
@@ -137,6 +166,17 @@ python scripts/tune.py                     # -> matched-budget search (~23 min)
 python scripts/run_tuned.py                # -> tuned winners on test (~16 min)
 python scripts/compare_multitask.py # -> multi-task contrasts, confounded and clean
 python scripts/run_uncertainty.py  # -> uncertainty/selective tables + figure
+
+# the scaling check -- one family per process, never all three at once
+python -m toxdl.data.herg_karim                        # verify the split, trains nothing
+python scripts/run_scaling.py --families morgan+xgboost  # ~6 min, CPU
+python scripts/run_scaling.py --families gnn             # ~7 min, GPU
+python scripts/run_scaling.py --families chemberta       # ~12 min, GPU
+python scripts/compare_scaling.py        # -> the architecture verdict
+python scripts/uncertainty_scaling.py    # -> abstention at 2,654 molecules (~25 min)
+python scripts/fit_temperature.py        # -> a real calibration, not a sweep
+python scripts/figure_scaling.py         # -> the three scaling figures
+
 python scripts/build_report.py     # -> report/intermediate_report.pdf
 ```
 

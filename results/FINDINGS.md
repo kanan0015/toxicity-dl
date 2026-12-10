@@ -677,8 +677,17 @@ first threshold across 153 contests is `0.05/153 = 0.000327`. **No test could
 pass, whatever the effect size** — the arithmetic forbade it before the data
 was consulted.
 
-Raising to `n_boot = 10,000` moved the floor to 0.0002 and 51 of 70 then
+Raising to `n_boot = 10,000` moved the floor to 0.0002 and **52 of 71** then
 survived the same strict family. The fix was resolution, not evidence.
+
+*(Corrected 10/12. This previously read "51 of 70". The committed
+`multiple_testing.csv` had been generated against an earlier
+`uncertainty_paired.csv` and then committed alongside the newer source file
+without being re-run, so two of its finding-16 effect sizes and the strict
+family's survivor count were stale. Re-running reproduces every other number
+in the table above exactly. The lesson is the obvious one: a derived file
+committed next to a regenerated source is a silent inconsistency, and only
+re-deriving it catches that.)*
 
 `multiple_testing.py` now refuses to report such a family quietly: it computes
 the floor, compares it to Holm's first threshold, and prints `UNTESTABLE AT
@@ -933,6 +942,291 @@ The untuned, identical-hyperparameter comparison remains the fair one, and it
 is now defensible rather than merely convenient — the matched-budget search
 exists, it was run, and it changes nothing.
 
+## 29. The scaling check: the null result was real, and it was not about 124 molecules
+
+Every architecture comparison in findings 1–28 returned "cannot tell", and
+that reading was ambiguous between two very different conclusions: these
+families genuinely perform alike, or **124 test molecules cannot resolve a
+difference that is really there**. No further analysis of the benchmark could
+separate those, because the limit was the test set, not the statistics.
+
+`herg_karim` is the same endpoint — hERG blockade — with **13,268 molecules
+after standardising** against the benchmark's 641. Same protocol throughout:
+fixed Bemis-Murcko scaffold test split, chosen once, identical for all five
+seeds, with only the train/valid boundary following the seed. Identical model
+constructors, `TrainConfig`, batch-size rule, early stopping, metric, and
+bootstrap.
+
+**The safety constraint that shapes the whole experiment.** 92 of the 124
+benchmark hERG test molecules are inside `herg_karim`, and 362 of its 517
+train+valid molecules. A model trained here and scored on the benchmark test
+set would have seen **74% of that test set during training** and would post a
+spectacular, meaningless number. So the two hERG results are two separate
+experiments and are never pooled, and nothing trained here is ever scored
+there. This is the single easiest way to fabricate a state-of-the-art result
+on this endpoint by accident.
+
+### The measurement finally has resolution
+
+| | benchmark hERG | herg_karim |
+|---|---|---|
+| test molecules | 124 | **2,654** (21.4×) |
+| best ensemble 95% CI width | 0.181 | **0.0280** (6.5× narrower) |
+| min. detectable gap | — | 0.0287 |
+
+### Two findings, in opposite directions
+
+| family | single AUROC | seed std | 5-seed ensemble |
+|--------|--------------|----------|-----------------|
+| Morgan + XGBoost | 0.8533 | 0.0015 | **0.8583** |
+| Message-passing GNN | 0.8402 | 0.0066 | **0.8581** |
+| ChemBERTa-2 (MLM) | 0.8153 | 0.0044 | 0.8220 |
+
+Paired bootstrap on the ensembles, 10,000 resamples, Holm-corrected over a
+declared family of 6 tests (the 3 architecture pairs plus the 3 cross-family
+ensemble contrasts of finding 30 — pooled into one family because correcting
+them separately would understate the multiplicity):
+
+| pair | difference | 95% CI | p_holm | verdict |
+|------|-----------|--------|--------|---------|
+| baseline − GNN | +0.0002 | [−0.0091, +0.0095] | 0.950 | **tied** |
+| baseline − ChemBERTa | +0.0362 | [+0.0246, +0.0479] | **0.0012** | baseline better |
+| GNN − ChemBERTa | +0.0361 | [+0.0244, +0.0478] | **0.0012** | GNN better |
+
+**2 of the 3 architecture pairs separate**, and 5 of all 6 tests do.
+
+**1. Fingerprints and the GNN are genuinely equivalent — this is now a
+positive result, not an absence of one.** The difference is 0.0002 with an
+interval of width 0.019. That interval *excludes* the benchmark's apparent
+0.052 gap entirely. So finding 2's hERG number (−0.0516, unresolvable) was
+noise, and the correct conclusion is equivalence, established rather than
+assumed. This is the strongest claim the project makes about architectures.
+
+**2. ChemBERTa-2 is genuinely worse, by about 0.036.** It loses to both other
+families in **5 of 5 seeds** for both contrasts, 13 of 15 per-seed tests
+survive Holm, and the ensemble contrast lands at p_holm = 0.0006. On the
+benchmark this gap existed but could not be resolved (finding 24: 0 of 4
+checkpoint tests survived). At 2,654 molecules it is unambiguous. A 3.4M-param
+transformer pretrained on 77M molecules is beaten by Morgan fingerprints and
+gradient boosting on 9,287 training examples.
+
+### The ensembling asymmetry, which is new
+
+Ensembling five seeds moves the GNN **+0.0179** (0.8402 → 0.8581) and the
+baseline only **+0.0050** (0.8533 → 0.8583). That is the whole gap. The single
+GNN loses to the baseline in 3 of 5 seeds after correction; the *ensembled*
+GNN ties it exactly. The GNN's seed std is 4.4× the baseline's, so it has far
+more variance for ensembling to remove — the variance decomposition of
+findings 9–11 showing up as a performance effect rather than an uncertainty
+one. **Reporting a single-seed GNN here would have produced the wrong
+conclusion**, and the 5-seed protocol is what prevents it.
+
+### What necessarily differs, and is not defended as equivalent
+
+The batch-size rule (`32 if n_train < 1000 else 128`) resolves to 128 here and
+32 on benchmark hERG, because this training set crosses its threshold.
+Applying the rule consistently is the point, but the two hERG experiments are
+not identical in batch size. ChemBERTa keeps its 40-epoch budget, unchanged
+and un-retuned, so dataset size is not confounded with training budget.
+
+### Why this changes the report's conclusion
+
+The project's thesis was "these benchmarks cannot resolve what they are used
+to claim", which is true and well-evidenced but purely negative. This finding
+converts it into something sharper: **when you give the same endpoint enough
+test molecules, two of the three families separate decisively and the third
+comparison resolves to a genuine tie.** The benchmark's silence was a
+measurement failure, and here is the measurement that proves it — on the same
+endpoint, with the same code, changing only the number of molecules.
+
+## 30. Abstention at scale: the chance bar collapses, and one lesson was wrong
+
+Finding 29 gave the architecture half of the project a test set with
+resolution. This is the same treatment for the uncertainty half, which needed
+it more. Normalised AURC was the project's own invented metric and its null
+distribution was embarrassingly wide — a **pure noise** ordering of 96
+molecules scores anywhere from 0.70 to 1.30, which is why finding 10 could not
+test against 1.0 and had to use the 5th percentile of 1,000 random orderings
+instead.
+
+**The chance bar collapses, exactly as it should.**
+
+| | benchmark (96 molecules) | herg_karim (2,654) |
+|---|---|---|
+| random-ordering nAURC, 5th–95th pct | 0.70 – 1.30 | **0.934 – 1.05** |
+
+The metric is now usable at face value. Everything below is measured against
+a bar that is finally close to its theoretical value of 1.0.
+
+### Confidence beats disagreement again, and now decisively
+
+Across 4 ensembles × 2 risk variants, **plain confidence is the single best
+signal in 8 of 8 panels.** Over 80 pre-specified pairwise contests, 66 are
+significant uncorrected and **57 survive Holm**. Confidence versus ensemble
+disagreement specifically: **8 of 8**, 5 surviving correction.
+
+| contest (error01, baseline ensemble) | nAURC difference | 95% CI | survives Holm |
+|---|---|---|---|
+| confidence − disagreement | **−0.084** | [−0.112, −0.056] | yes |
+| confidence − mutual information | **−0.196** | [−0.244, −0.145] | yes |
+| confidence − distance to train | **−0.420** | [−0.505, −0.337] | yes |
+| confidence − aleatoric | −0.001 | [−0.004, +0.002] | no |
+
+The proposal expected member disagreement to be the useful signal. On 124
+molecules that expectation merely failed to be confirmed; here it is refuted.
+
+**Confidence and aleatoric are statistically indistinguishable, and that is
+arithmetic, not coincidence.** For a Bernoulli ensemble the aleatoric term is
+`mean_m[p_m(1-p_m)]` and confidence is a function of `|p̄ − 0.5|`. For a single
+model these are exactly monotone-equivalent, so they *must* give the same
+ranking; across an ensemble they differ only by member spread. The gap between
+them is the epistemic part, and it is ≤0.03 nAURC. Reporting them as two
+independent findings would be double-counting one quantity.
+
+**`distance_to_train` finally resolves as a real but weak signal** — 0.811
+against a 0.936 bar. On the benchmark it could not be distinguished from
+noise. It is genuinely informative and it is beaten by the model's own
+probability by a wide margin, which is the useful statement: *you do not need
+a domain-applicability model, the classifier already knows.*
+
+### Abstention delivers, and more than the benchmark suggested
+
+Morgan + XGBoost ensemble, ordering by confidence, at 50% coverage:
+
+| | full coverage | 50% coverage |
+|---|---|---|
+| error rate | 0.2272 | **0.0980** (−57%) |
+| AUROC | 0.8583 | **0.9365** |
+| positive rate of retained set | 0.4307 | 0.4506 |
+
+### The correction: finding 12's trap does not generalise
+
+Finding 12 reported that selective AUROC *falls* under abstention while the
+error rate improves, and the project turned that into a lesson — *report the
+error rate, not the AUROC*. **That lesson was over-generalised from one
+pathological test set.**
+
+On benchmark hERG — 74% positive, 124 molecules — abstention strips out the
+negatives: the retained set goes to 100% positive and AUROC is **undefined
+below 34% coverage**, bouncing between 0.64 and 0.81 above it. On herg_karim —
+43% positive, 2,654 molecules — the retained positive rate moves only
+0.431 → 0.451 and AUROC **rises monotonically** to 0.937.
+
+So the honest statement is narrower and more useful: *selective AUROC is
+unreliable when abstention distorts class balance, which happens when the test
+set is small and imbalanced.* Reporting error rate and retained composition
+alongside it remains right; "AUROC is the wrong metric for abstention" is not.
+See `scaling_auroc_trap.png`, which plots the metric and the composition that
+explains it side by side.
+
+### Cross-family ensembling is the one thing that beats every single family
+
+| ensemble | members | AUROC | Brier | ECE |
+|---|---|---|---|---|
+| **all three families** | **15** | **0.8655** | **0.1479** | **0.0243** |
+| Morgan + XGBoost | 5 | 0.8583 | 0.1537 | 0.0269 |
+| message-passing GNN | 5 | 0.8581 | 0.1544 | 0.0635 |
+| ChemBERTa-2 | 5 | 0.8220 | 0.1892 | 0.1155 |
+
+Pooling three inductive biases beats the best single family on all three
+measures at once. **Tested, not asserted** — a 0.007 margin is a quarter of
+the marginal detection floor, so only a paired bootstrap can speak to it:
+
+| contrast | difference | 95% CI | p_holm |
+|---|---|---|---|
+| all-families − Morgan+XGBoost | +0.0073 | [+0.0011, +0.0136] | **0.0468** |
+| all-families − GNN | +0.0074 | [+0.0013, +0.0135] | **0.0468** |
+| all-families − ChemBERTa-2 | +0.0435 | [+0.0362, +0.0509] | 0.0012 |
+
+All three survive Holm over the 6-test family, but the two that matter do so
+**only just** — p_holm = 0.047 against a 0.05 threshold, with lower interval
+bounds of 0.001. The honest statement is *a small, real, and marginally
+resolvable gain*, not a comfortable one. It would not survive a stricter
+correction or a sixth comparison, and it should be reported with the interval
+attached rather than as "ensembling wins".
+
+With that caveat, this replicates finding 11's cross-family rescue on a test
+set that can actually see it, and it is the project's one *actionable*
+recommendation: **if you want a better hERG model, the evidence favours
+averaging three families over picking one** — note that this is also the only
+contrast in the entire project where adding ChemBERTa-2 helps, despite it
+being the worst family on its own.
+
+**ChemBERTa-2 is also by far the worst calibrated** (ECE 0.1155, 4.3× the
+baseline's 0.0269). It loses on accuracy *and* on knowing when it is wrong,
+which strengthens finding 29 rather than merely restating it.
+
+## 31. A temperature actually fitted, and what it does to each family
+
+Finding 25 swept temperature across a grid because the benchmark runs stored
+no validation predictions. `herg_karim` stores them for all three families on
+each seed's own ~1,327-molecule validation split, so the last standing
+objection to findings 10, 25 and 30 — *your confidence numbers come from
+uncalibrated models* — can be answered with a real calibration instead of an
+argument. T is fitted per model by minimising validation NLL (a proper scoring
+rule, and smooth in T; ECE is binned and jumpy, and a 1-D optimiser will sit
+anywhere inside a flat region).
+
+| family | fitted T | test ECE before → after | test NLL | verdict |
+|---|---|---|---|---|
+| ChemBERTa-2 | 1.83 | 0.1338 → **0.0565** | −0.148 | much better |
+| message-passing GNN | 1.80 | 0.1195 → **0.0604** | −0.182 | much better |
+| Morgan + XGBoost | 0.87 | 0.0381 → **0.0582** | +0.013 | **worse** |
+
+No fit hit a search boundary, and no prediction saturated.
+
+**Both neural families are badly over-confident and temperature fixes most of
+it.** T ≈ 1.8 means their logits need softening by nearly half; ECE more than
+halves. This is the mechanism behind finding 30's calibration table and it is
+the conventional result.
+
+**The gradient-boosted baseline is the interesting case: calibration makes it
+worse.** It starts the best calibrated of the three (ECE 0.038), the fit
+returns T = 0.87 — *sharpening* — and test ECE degrades to 0.058. The cause is
+the same validation-to-test transfer gap finding 26 measured for sigma: there
+is nothing left to correct, so the fit chases validation-split noise and
+exports it to the test set. It is also mildly optimistic by construction,
+since XGBoost used that split for early stopping. **A calibration step is not
+free, and applying it reflexively to an already-calibrated model costs
+accuracy of belief.**
+
+### The invariance proof holds exactly, and the first attempt to check it was wrong
+
+Finding 25 proves a single model's confidence *ordering* cannot change under
+temperature scaling, so nAURC must be identical to the last bit. Measured
+across all 15 fits: **max |ΔnAURC| = 0.000e+00. PASS.**
+
+The first run of this check reported a failure of 9.8e-03, and the failure was
+in the check. `to_logit` clips probabilities at 1e-6, and clipping is *not*
+order-preserving — it collapses everything below the floor onto one value. The
+test compared raw probabilities (2,647 distinct for the GNN) against
+round-tripped ones (2,603 distinct), so the extra ties were broken at random
+and the ordering appeared to move. The GNN puts **6.1%** of its predictions at
+the clip in the worst seed; XGBoost puts **0%**, and XGBoost was the family
+that passed. Comparing like with like — both sides through the same clip at
+T = 1 — gives exact zeros everywhere.
+
+Worth keeping as a methodological note: *a numerical guard applied
+asymmetrically will manufacture an effect of the same size as the effects this
+project is trying to measure.* It is the fourth time in this project a result
+has turned out to be an artefact of the measurement rather than the model.
+
+### Confidence still wins after a real calibration
+
+| family | risk | nAURC(confidence) − nAURC(disagreement) | 95% CI | survives Holm |
+|---|---|---|---|---|
+| Morgan+XGBoost | error01 | −0.0616 | [−0.0857, −0.0377] | yes |
+| GNN | error01 | −0.0756 | [−0.1046, −0.0472] | yes |
+| ChemBERTa-2 | error01 | −0.0685 | [−0.1004, −0.0370] | yes |
+
+**6 of 6 contests, all 6 surviving correction.** And the direction of the
+calibration effect is itself informative: calibrating *hurts* disagreement on
+the neural families (epistemic_var +0.04 to +0.06 nAURC, mutual information
++0.09 to +0.14) while barely moving confidence (+0.001 to +0.003). Softening
+over-confident members pulls them together, which destroys exactly the
+member-spread signal disagreement depends on. Confidence is near-invariant for
+an ensemble too, not just provably invariant for a single model.
+
 ## Next
 
 1. ~~Gaussian-likelihood regression head for LD50~~ — **done 29/11**, finding 16.
@@ -965,3 +1259,33 @@ exists, it was run, and it changes nothing.
 10. ~~A paired test for ensemble-vs-ensemble nAURC~~ — **done 02/12**,
     finding 27. Solved by fixing the deployed model so both signals face one
     risk vector. Outcome: findings 20 and 22 corrected; nothing resolves.
+11. ~~A test set large enough to resolve an architecture gap~~ — **done
+    10/12**, finding 29. `herg_karim`, 13,268 molecules, 2,654 in a fixed
+    scaffold test split. Fingerprints and the GNN are **equivalent** (±0.009);
+    ChemBERTa-2 is **resolvably worse** by 0.036. This is the finding that
+    converts the project's thesis from negative to positive, and it also
+    retires the standing caveat on findings 1–7: the benchmark's silence was
+    a measurement failure, now demonstrated rather than argued.
+
+### Still open
+
+12. ~~Fitted temperature for the three classification families~~ — **done
+    10/12**, finding 31. Invariance confirmed at exactly 0.000e+00; the two
+    neural families more than halve their ECE; the baseline gets *worse*,
+    which is the transfer gap of finding 26 appearing again. Confidence still
+    beats disagreement 6/6 after a real calibration.
+    Still open, and cheap: the same fit on the four *benchmark* tasks, which
+    would need one re-run of the three classification families with
+    `split="valid"` saving switched on.
+13. **k-fold CV inside `train_val` for DILI and hERG; raw-132 hERG alongside
+    cleaned-124.** Was item 7. Finding 28 raised the stakes on the first half:
+    DILI's validation score moves 0.182 across hyperparameter configurations
+    on a 48-molecule split, so single-split selection there is demonstrably
+    noise. k-fold is the fix. Lower priority now than it was, because finding
+    29 answers the underlying question (is the null real?) directly rather
+    than by improving the benchmark's statistics.
+14. **`fusion.py`** — a graph+text joint model was named in the 04/01
+    milestone and does not exist. Given findings 21–23 and 29 (ChemBERTa is
+    the *worst* family on the only dataset that can measure it), fusing it
+    with the GNN is unlikely to help and should be reported as a reasoned
+    omission rather than quietly dropped.
