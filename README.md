@@ -145,6 +145,7 @@ scripts/      run_baseline.py   fingerprint baseline, all tasks x all seeds
               uncertainty_scaling.py  abstention at 2,654 test molecules
               fit_temperature.py    a temperature fitted on held-out data
               figure_scaling.py     the scaling figures, report + poster variants
+              verify_findings.py    does FINDINGS.md still match results/?
               build_report.py   PDF built from results/*.csv
 ```
 
@@ -176,6 +177,7 @@ python scripts/compare_scaling.py        # -> the architecture verdict
 python scripts/uncertainty_scaling.py    # -> abstention at 2,654 molecules (~25 min)
 python scripts/fit_temperature.py        # -> a real calibration, not a sweep
 python scripts/figure_scaling.py         # -> the three scaling figures
+python scripts/verify_findings.py        # -> 40 checks; exits 1 on any drift
 
 python scripts/build_report.py     # -> report/intermediate_report.pdf
 ```
