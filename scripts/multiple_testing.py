@@ -28,49 +28,11 @@ import os
 import numpy as np
 import pandas as pd
 
+from toxdl.eval.correction import ALPHA, holm, two_sided_p
 from toxdl.utils.results import RESULTS_DIR
 
-ALPHA = 0.05
 N_BOOT = 2000       # paired_bootstrap default, for the model comparisons
 N_BOOT_AURC = 1000  # run_uncertainty's N_BOOT, for the signal contests
-
-
-def two_sided_p(p_a_better: np.ndarray, n_boot: int) -> np.ndarray:
-    """Bootstrap achieved significance level, floored at the resolution limit."""
-    f = np.asarray(p_a_better, dtype=float)
-    p = 2.0 * np.minimum(f, 1.0 - f)
-    return np.clip(p, 2.0 / n_boot, 1.0)
-
-
-def holm(p: np.ndarray, alpha: float = ALPHA) -> tuple[np.ndarray, np.ndarray]:
-    """Holm-Bonferroni step-down. Returns (reject, adjusted_p).
-
-    Uniformly more powerful than plain Bonferroni at the same family-wise
-    error rate, and it needs no independence assumption -- which matters here,
-    because the comparisons share test molecules and share models, so their
-    errors are heavily correlated and anything assuming independence would be
-    wrong in an unknown direction.
-    """
-    p = np.asarray(p, dtype=float)
-    m = len(p)
-    if m == 0:
-        return np.zeros(0, dtype=bool), np.zeros(0)
-
-    order = np.argsort(p)
-    ranked = p[order]
-
-    # Adjusted p: running maximum of (m - i) * p_(i), so adjusted p-values are
-    # monotone non-decreasing. Without the running max a later, larger raw p
-    # could receive a smaller adjusted p, which is incoherent.
-    adjusted_sorted = np.maximum.accumulate(
-        np.minimum((m - np.arange(m)) * ranked, 1.0)
-    )
-
-    adjusted = np.empty(m)
-    adjusted[order] = adjusted_sorted
-
-    reject = adjusted <= alpha
-    return reject, adjusted
 
 
 def report(name: str, frame: pd.DataFrame, label_cols: list[str], n_boot: int) -> pd.DataFrame:

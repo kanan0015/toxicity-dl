@@ -142,14 +142,25 @@ def load_runs(filenames: list[str] | None = None) -> pd.DataFrame:
 
 
 def load_member_predictions(
-    task: str, model: str, seeds: list[int], column: str = "y_pred"
+    task: str, model: str, seeds: list[int], column: str = "y_pred",
+    split: str = "test",
 ) -> pd.DataFrame:
-    """Every seed's test predictions for one model, aligned on canonical SMILES.
+    """Every seed's predictions for one model, aligned on canonical SMILES.
 
     Returns a frame indexed by canonical SMILES with one ``seed{n}`` column per
     seed plus ``y_true``. ``column`` selects which per-molecule quantity to
     gather -- the prediction by default, or ``y_sigma`` for a model that
-    predicts its own spread.
+    predicts its own spread. ``split`` defaults to the test predictions, so
+    every call written before it existed behaves identically; ``"valid"`` is
+    what a calibration has to be fitted on.
+
+    One caveat for ``split="valid"``: the validation molecules differ between
+    seeds by construction, since the protocol moves the train/valid boundary
+    with the seed. The inner join below therefore returns only the molecules
+    every seed happened to hold out, which is a *smaller* set than any single
+    seed's validation split. That is correct for anything comparing seeds on
+    shared molecules, and wrong for fitting a per-seed temperature -- fit those
+    one seed at a time from ``load_predictions``.
 
     Joining on the molecule rather than trusting row order is the whole point.
     Two runs of the same pipeline do produce the same order today, but that
@@ -161,13 +172,13 @@ def load_member_predictions(
     analyses end up disagreeing about what "the test set" is.
     """
     frames = [
-        load_predictions(task, model, seed)
+        load_predictions(task, model, seed, split=split)
         .set_index("smiles_canonical")[column]
         .rename(f"seed{seed}")
         for seed in seeds
     ]
     truth = (
-        load_predictions(task, model, seeds[0])
+        load_predictions(task, model, seeds[0], split=split)
         .set_index("smiles_canonical")["y_true"]
     )
     return pd.concat(frames + [truth], axis=1).dropna()
