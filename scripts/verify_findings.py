@@ -156,6 +156,36 @@ def main() -> None:
             c.check(f"  {name[:34]} survivors",
                     float(block["survives"].sum()), float(want), tol=0.5)
 
+    # ---- finding 32: replication on three high-power benchmarks ------------
+    print("\nfinding 32 -- replication on cyp2d6 / cyp3a4 / cyp2c9")
+    hp = pd.read_csv(f"{RESULTS_DIR}/highpower_scores.csv")
+    hp_i = hp.set_index(["task", "model"])
+    for task, n in [("cyp3a4", 2463), ("cyp2c9", 2413), ("cyp2d6", 2620)]:
+        c.check(f"{task} n_test",
+                float(hp[hp.task == task]["n_test"].iloc[0]), float(n), tol=0.5)
+    for task, model, want in [
+        ("cyp3a4", "morgan+xgboost", 0.8994), ("cyp3a4", "gnn", 0.9050),
+        ("cyp3a4", "chemberta", 0.8747), ("cyp3a4", "all-families", 0.9069),
+        ("cyp2c9", "morgan+xgboost", 0.8938), ("cyp2c9", "gnn", 0.8917),
+        ("cyp2c9", "chemberta", 0.8786), ("cyp2c9", "all-families", 0.8999),
+        ("cyp2d6", "morgan+xgboost", 0.8765), ("cyp2d6", "gnn", 0.8872),
+        ("cyp2d6", "chemberta", 0.8609), ("cyp2d6", "all-families", 0.8958),
+    ]:
+        c.check(f"{task} {model} ensemble", hp_i.loc[(task, model), "ensemble"], want)
+
+    hpp = pd.read_csv(f"{RESULTS_DIR}/highpower_paired.csv")
+    arch = hpp[hpp.family == "architecture pairs"]
+    ties = arch[arch.model_b == "gnn"]
+    # The headline of finding 32: fingerprints and the GNN tie on all three.
+    c.check("baseline-vs-GNN contrasts that stay unresolved",
+            float((~ties.survives).sum()), float(len(ties)), tol=0.5)
+    chem = arch[arch.model_b == "chemberta"]
+    c.check("ChemBERTa resolvably worse contrasts",
+            float((chem.survives & (chem["diff"] > 0)).sum()), 5.0, tol=0.5)
+    cross = hpp[hpp.family.str.startswith("cross-family")]
+    c.check("cross-family ensemble wins",
+            float((cross.survives & (cross["diff"] > 0)).sum()), 7.0, tol=0.5)
+
     # ---- the safety constraint ---------------------------------------------
     print("\nthe contamination guard")
     # Not a quoted number but an invariant: no molecule may appear in both the

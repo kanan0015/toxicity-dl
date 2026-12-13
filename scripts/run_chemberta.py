@@ -21,7 +21,7 @@ import time
 import pandas as pd
 
 from toxdl.data.standardize import assert_no_leakage, standardize_splits
-from toxdl.data.tdc_loader import TASKS, load_task
+from toxdl.data.tdc_loader import ALL_TASKS, TASKS, load_task
 from toxdl.data.tokens import MAX_LENGTH, frame_to_tokens, text_loader_factory
 from toxdl.eval.metrics import bootstrap_ci, minimum_detectable_gap, score
 from toxdl.models.chemberta import MLM_CHECKPOINT, MTR_CHECKPOINT, build_chemberta
@@ -188,7 +188,7 @@ def main() -> None:
     started = time.time()
 
     for key in args.tasks:
-        task = TASKS[key]
+        task = ALL_TASKS[key]
         print(f"\n=== {task.key} ({task.kind}, {task.metric}) ===")
         for seed in args.seeds:
             t0 = time.time()

@@ -21,7 +21,7 @@ from torch_geometric.loader import DataLoader
 from toxdl.data.graphs import frame_to_graphs
 from toxdl.data.multitask import filter_held_out
 from toxdl.data.standardize import assert_no_leakage, standardize_splits
-from toxdl.data.tdc_loader import TASKS, load_task
+from toxdl.data.tdc_loader import ALL_TASKS, TASKS, load_task
 from toxdl.eval.metrics import bootstrap_ci, minimum_detectable_gap, score
 from toxdl.models.gnn import build_model
 from toxdl.train.loop import TrainConfig, predict, predict_sigma, train_model
@@ -226,10 +226,10 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.head == "gaussian":
-        skipped = [k for k in args.tasks if TASKS[k].kind != "regression"]
+        skipped = [k for k in args.tasks if ALL_TASKS[k].kind != "regression"]
         if skipped:
             print(f"skipping (Gaussian head is regression only): {skipped}")
-        args.tasks = [k for k in args.tasks if TASKS[k].kind == "regression"]
+        args.tasks = [k for k in args.tasks if ALL_TASKS[k].kind == "regression"]
         if not args.tasks:
             raise SystemExit("no regression tasks selected")
 
@@ -239,7 +239,7 @@ def main() -> None:
 
     runs = []
     for key in args.tasks:
-        task = TASKS[key]
+        task = ALL_TASKS[key]
         print(f"\n=== {task.key} ({task.kind}, {task.metric}) ===")
         for seed in args.seeds:
             row = run_one(

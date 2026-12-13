@@ -90,6 +90,48 @@ TASKS: dict[str, TaskSpec] = {
     ),
 }
 
+# The three high-resolution tasks in the same benchmark group, kept separate
+# from TASKS so that every number in findings 1-28 keeps its exact meaning.
+#
+# Why these exist as a second group. The four tasks above include the two
+# smallest in admet_group -- DILI has 96 test molecules and hERG 132 -- and
+# finding 1 showed that at that size the published leaderboard fits inside one
+# model's confidence interval. These three carry 2,419-2,626 test molecules
+# each, which is the resolution herg_karim had to be imported to get, except
+# that these are standard benchmark tasks on the canonical splits with
+# published leaderboards and no contamination to guard against.
+#
+# They are CYP450 inhibition, a drug-drug-interaction safety endpoint rather
+# than toxicity proper. That is a real difference from hERG/Ames/DILI/LD50 and
+# is the point: it tests whether finding 29's result is a fact about hERG or
+# about molecular property prediction generally. Reported as a generalisation
+# check, never folded into the four-task headline.
+HIGH_POWER_TASKS: dict[str, TaskSpec] = {
+    "cyp2d6": TaskSpec(
+        key="cyp2d6",
+        tdc_name="cyp2d6_veith",
+        kind="classification",
+        metric="roc-auc",
+        higher_is_better=True,
+    ),
+    "cyp3a4": TaskSpec(
+        key="cyp3a4",
+        tdc_name="cyp3a4_veith",
+        kind="classification",
+        metric="roc-auc",
+        higher_is_better=True,
+    ),
+    "cyp2c9": TaskSpec(
+        key="cyp2c9",
+        tdc_name="cyp2c9_veith",
+        kind="classification",
+        metric="roc-auc",
+        higher_is_better=True,
+    ),
+}
+
+ALL_TASKS: dict[str, TaskSpec] = {**TASKS, **HIGH_POWER_TASKS}
+
 CLASSIFICATION_TASKS = [t for t in TASKS.values() if t.kind == "classification"]
 REGRESSION_TASKS = [t for t in TASKS.values() if t.kind == "regression"]
 

@@ -1227,6 +1227,85 @@ over-confident members pulls them together, which destroys exactly the
 member-spread signal disagreement depends on. Confidence is near-invariant for
 an ensemble too, not just provably invariant for a single model.
 
+## 32. Finding 29 replicates on three standard benchmarks we already had
+
+The strongest objection to finding 29 is that it rests on **one endpoint and
+one dataset we went and fetched ourselves**: *you found a dataset where your
+story works.* This closes it, and the answer was sitting inside the benchmark
+group the project has used since day one.
+
+`admet_group` has 22 tasks. This project picked four of them — including the
+**two smallest in the entire group**, DILI at 96 test molecules and hERG at
+132. Three tasks in the same group carry 2,413–2,620 test molecules each, on
+canonical splits with published leaderboards, requiring nothing to be imported
+and nothing to be guarded against:
+
+| task | test | baseline | GNN | ChemBERTa-2 | **all three pooled** |
+|------|-----:|---------:|----:|------------:|---------------------:|
+| cyp3a4 | 2,463 | 0.8994 | 0.9050 | 0.8747 | **0.9069** |
+| cyp2c9 | 2,413 | 0.8938 | 0.8917 | 0.8786 | **0.8999** |
+| cyp2d6 | 2,620 | 0.8765 | 0.8872 | 0.8609 | **0.8958** |
+
+**These are CYP450 inhibition — a drug-drug-interaction safety endpoint, not
+toxicity.** That is a real difference from hERG/Ames/DILI/LD50, it is why they
+live in `HIGH_POWER_TASKS` rather than `TASKS`, and they are never pooled into
+the four-task headline. It also makes the replication *harder*: three
+different proteins, a different kind of assay. A result that survives that is
+about molecular property prediction, not about one target.
+
+### The verdict, paired bootstrap at 10,000 resamples, Holm over 9 tests
+
+**1. Fingerprints and the GNN tie on 3 of 3 tasks.** Not one contrast
+resolves: cyp2d6 −0.0107 [−0.0221, +0.0011], cyp3a4 −0.0056 [−0.0126,
++0.0014], cyp2c9 +0.0021 [−0.0057, +0.0101]. Three independent endpoints,
+each with the power to detect a 0.03 gap, and all three say the same thing
+finding 29 said. The GNN is nominally ahead on two of them, so this is not the
+baseline quietly winning — it is a genuine tie.
+
+**2. ChemBERTa-2 is resolvably worse in 5 of 6 contrasts.** It loses to the
+GNN on all three tasks and to the baseline on two. The single exception is
+cyp2d6 baseline-vs-ChemBERTa (+0.0155, CI [−0.0004, +0.0317]) — the interval
+grazes zero, and on that task the baseline is itself the weakest of the two
+non-transformer families, so the comparison it fails is the easier one.
+
+**3. Cross-family ensembling is no longer marginal.** On `herg_karim` it
+cleared correction at p_holm = 0.047, which finding 30 flagged as "a small,
+real, and marginally resolvable gain". Here it beats the fingerprint baseline
+on **all three** tasks (p_holm 0.0018, 0.0104, 0.0372) and 7 of 9 contrasts
+overall. Pooling the three families, including the transformer that loses
+everywhere on its own, is the project's one recommendation that now has four
+endpoints behind it.
+
+### What this does to the project's claims
+
+| claim | evidence before | evidence now |
+|---|---|---|
+| fingerprints ≈ GNN | 1 endpoint, imported dataset | **4 endpoints, 3 canonical** |
+| ChemBERTa-2 is worse | 2 contrasts | **7 of 8 contrasts** |
+| pool families, don't pick one | marginal, p=0.047 | **4 endpoints, 9 of 11 contrasts** |
+
+The four-task null result is now bracketed on both sides: it is not that these
+architectures cannot be told apart, it is that 96–132 molecules cannot tell
+them apart. Given enough test molecules the ordering is stable, repeatable
+across unrelated endpoints, and the same every time.
+
+### Two caveats, neither load-bearing
+
+**Canonicalisation reveals a little leakage in TDC's own splits.** Measured
+against the pooled train+valid set: cyp2c9 3 molecules (0.12% of test),
+cyp2d6 2 (0.08%), cyp3a4 1 (0.04%). Benchmark hERG has the same problem and is
+proportionally the worst of all of them at 0.81%. These are molecules whose
+raw SMILES differ but canonicalise to the same structure. The protocol was
+left unchanged rather than silently tightened for the new tasks only, since
+every family sees the identical contaminated molecules and the paired
+comparison is therefore unaffected in direction.
+
+**One test molecule per task exceeds ChemBERTa's 192-token limit** and is
+truncated, against zero on all four original tasks. At 1 in ~2,500 this cannot
+move an AUROC, but it does mean the identical-input-set invariant is violated
+by one molecule per task, which is worth stating rather than discovering
+later.
+
 ## Next
 
 1. ~~Gaussian-likelihood regression head for LD50~~ — **done 29/11**, finding 16.

@@ -22,7 +22,7 @@ import pandas as pd
 
 from toxdl.data.featurize import fingerprint_features
 from toxdl.data.standardize import assert_no_leakage, standardize_splits
-from toxdl.data.tdc_loader import TASKS, load_task
+from toxdl.data.tdc_loader import ALL_TASKS, TASKS, load_task
 from toxdl.eval.metrics import bootstrap_ci, minimum_detectable_gap, score
 from toxdl.models.baseline_xgb import fit_predict
 from toxdl.utils.results import save_predictions
@@ -91,11 +91,25 @@ def run_one(task, seed: int) -> dict:
 
 
 def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--tasks", nargs="*", default=list(TASKS),
+        help="defaults to the original four, so a bare run reproduces "
+             "baseline_runs.csv exactly",
+    )
+    parser.add_argument(
+        "--out", default=None,
+        help="basename for the runs CSV; defaults to 'baseline'",
+    )
+    args = parser.parse_args()
+
     os.makedirs(RESULTS_DIR, exist_ok=True)
 
     runs, cleaning_rows = [], []
 
-    for task in TASKS.values():
+    for task in [ALL_TASKS[k] for k in args.tasks]:
         print(f"\n=== {task.key} ({task.kind}, {task.metric}) ===")
         for seed in SEEDS:
             row = run_one(task, seed)
@@ -115,8 +129,13 @@ def main() -> None:
             )
 
     runs_df = pd.DataFrame(runs)
-    runs_df.to_csv(f"{RESULTS_DIR}/baseline_runs.csv", index=False)
-    pd.DataFrame(cleaning_rows).to_csv(f"{RESULTS_DIR}/data_summary.csv", index=False)
+    stem = args.out or "baseline"
+    runs_df.to_csv(f"{RESULTS_DIR}/{stem}_runs.csv", index=False)
+    if stem == "baseline":
+        # Only the canonical four-task run owns data_summary.csv;
+        # a task-subset run would otherwise truncate it.
+        pd.DataFrame(cleaning_rows).to_csv(
+            f"{RESULTS_DIR}/data_summary.csv", index=False)
 
     summary = (
         runs_df.groupby(["task", "model", "metric"])
@@ -131,7 +150,7 @@ def main() -> None:
         )
         .reset_index()
     )
-    summary.to_csv(f"{RESULTS_DIR}/baseline_summary.csv", index=False)
+    summary.to_csv(f"{RESULTS_DIR}/{stem}_summary.csv", index=False)
 
     pd.set_option("display.width", 200)
     pd.set_option("display.max_columns", 50)

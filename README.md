@@ -43,6 +43,15 @@ seeds, 21× the test set and a 95% interval 6.5× narrower. The answer is both:
 - **Pooling all three families beats every single one of them** (AUROC
   0.8655 vs 0.8583), which is the project's one actionable recommendation.
 
+**And it replicates on three standard benchmarks we already had access to.**
+`admet_group` holds 22 tasks; this project picked four, including the two
+smallest in the group. `cyp2d6_veith`, `cyp3a4_veith` and `cyp2c9_veith`
+carry 2,413-2,620 test molecules each on canonical splits. Across those three
+independent endpoints: fingerprints and the GNN tie **3 of 3 times**,
+ChemBERTa-2 is resolvably worse in **5 of 6** contrasts, and the pooled
+three-family ensemble beats the fingerprint baseline on **all three**. The
+four-endpoint picture is in findings 29-32.
+
 One trap worth knowing: **92 of the 124 benchmark hERG test molecules are
 inside `herg_karim`.** Training on the larger set and scoring on the benchmark
 would leak 74% of that test set. The two are reported as separate experiments
@@ -142,6 +151,7 @@ scripts/      run_baseline.py   fingerprint baseline, all tasks x all seeds
               run_scaling.py    the three families on herg_karim (13,268 molecules)
                                 one --families per process: 15 GB laptop
               compare_scaling.py    does a 21x larger test set resolve it?
+              compare_highpower.py  does that replicate on the 3 CYP benchmarks?
               uncertainty_scaling.py  abstention at 2,654 test molecules
               fit_temperature.py    a temperature fitted on held-out data
               figure_scaling.py     the scaling figures, report + poster variants
@@ -174,10 +184,16 @@ python scripts/run_scaling.py --families morgan+xgboost  # ~6 min, CPU
 python scripts/run_scaling.py --families gnn             # ~7 min, GPU
 python scripts/run_scaling.py --families chemberta       # ~12 min, GPU
 python scripts/compare_scaling.py        # -> the architecture verdict
+
+# the replication, on three canonical tasks already in admet_group
+python scripts/run_baseline.py  --tasks cyp2d6 cyp3a4 cyp2c9 --out cyp_baseline
+python scripts/run_gnn.py       --tasks cyp2d6 cyp3a4 cyp2c9 --out cyp_gnn
+python scripts/run_chemberta.py --tasks cyp2d6 cyp3a4 cyp2c9 --out cyp_chemberta
+python scripts/compare_highpower.py      # -> does finding 29 replicate?
 python scripts/uncertainty_scaling.py    # -> abstention at 2,654 molecules (~25 min)
 python scripts/fit_temperature.py        # -> a real calibration, not a sweep
 python scripts/figure_scaling.py         # -> the three scaling figures
-python scripts/verify_findings.py        # -> 40 checks; exits 1 on any drift
+python scripts/verify_findings.py        # -> 58 checks; exits 1 on any drift
 
 python scripts/build_report.py     # -> report/intermediate_report.pdf
 ```
