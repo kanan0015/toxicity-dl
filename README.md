@@ -46,9 +46,11 @@ difference? So we re-ran the same endpoint on **`herg_karim`, 13,268 molecules
 with a 2,654-molecule scaffold test split** — same code, same protocol, same
 seeds, 21× the test set and a 95% interval 6.5× narrower. The answer is both:
 
-- **Morgan fingerprints and the GNN are genuinely equivalent**: +0.0002,
-  95% CI [−0.009, +0.009]. The interval *excludes* the 0.052 gap the
-  benchmark appeared to show. This is a measured tie, not a shrug.
+- **Morgan fingerprints and the GNN are genuinely equivalent**, as 5-seed
+  ensembles: +0.0002, 95% CI [−0.009, +0.009]. The interval *excludes* the
+  0.052 gap the benchmark appeared to show. This is a measured tie, not a
+  shrug — though single models do differ, so the claim is about the
+  ensembles rather than the architectures in the abstract.
 - **ChemBERTa-2 is genuinely worse**, by 0.036 — 5 of 5 seeds, p = 0.0006
   after Holm. A 3.4M-parameter pretrained transformer loses to Morgan
   fingerprints and gradient boosting, and is also the worst calibrated
@@ -62,13 +64,16 @@ smallest in the group. `cyp2d6_veith`, `cyp3a4_veith` and `cyp2c9_veith`
 carry 2,413-2,620 test molecules each on canonical splits. Across those three
 independent endpoints: fingerprints and the GNN tie **3 of 3 times**,
 ChemBERTa-2 is resolvably worse in **5 of 6** contrasts, and the pooled
-three-family ensemble beats the fingerprint baseline on **all three**. The
-four-endpoint picture is in findings 29-32.
+three-family ensemble beats the fingerprint baseline on **all three** (on two
+of three under the stricter multiple-testing convention — both readings are
+reported). The four-endpoint picture is in findings 29-32.
 
 One trap worth knowing: **92 of the 124 benchmark hERG test molecules are
-inside `herg_karim`.** Training on the larger set and scoring on the benchmark
-would leak 74% of that test set. The two are reported as separate experiments
-and never pooled.
+inside `herg_karim`.** 75 of them sit in its training pool, so training on the
+larger set and scoring on the benchmark would leak 60% of that test set. The
+two are reported as separate experiments and never pooled — which is also just
+as well, since the two datasets disagree on the labels of 11 of those 92
+shared molecules.
 
 **And it survives tuning.** Every family got an identical search budget — 81
 configurations, 8 random trials, selection on validation only. Tuning helped

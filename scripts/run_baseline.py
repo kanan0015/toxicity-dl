@@ -105,6 +105,25 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    unknown = [k for k in args.tasks if k not in ALL_TASKS]
+    if unknown:
+        raise SystemExit(
+            f"unknown task(s) {unknown}; choose from {sorted(ALL_TASKS)}"
+        )
+    # Only the canonical four-task run owns baseline_runs.csv and
+    # data_summary.csv. Testing the stem alone is not enough: `--tasks cyp2d6`
+    # with no `--out` leaves the stem at "baseline" and would overwrite both
+    # files with a one-task subset, which is how findings 1-28 would quietly
+    # lose their source data. Checked here, before anything is trained.
+    stem = args.out or "baseline"
+    if stem == "baseline" and list(args.tasks) != list(TASKS):
+        raise SystemExit(
+            f"--tasks is a subset ({args.tasks}) but --out was not given. "
+            f"Writing would overwrite baseline_runs.csv and data_summary.csv, "
+            f"which belong to the canonical {list(TASKS)} run. Pass --out to "
+            f"keep this run in its own file."
+        )
+
     os.makedirs(RESULTS_DIR, exist_ok=True)
 
     runs, cleaning_rows = [], []
@@ -129,11 +148,8 @@ def main() -> None:
             )
 
     runs_df = pd.DataFrame(runs)
-    stem = args.out or "baseline"
     runs_df.to_csv(f"{RESULTS_DIR}/{stem}_runs.csv", index=False)
     if stem == "baseline":
-        # Only the canonical four-task run owns data_summary.csv;
-        # a task-subset run would otherwise truncate it.
         pd.DataFrame(cleaning_rows).to_csv(
             f"{RESULTS_DIR}/data_summary.csv", index=False)
 

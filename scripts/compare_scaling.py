@@ -149,13 +149,25 @@ def main() -> None:
     paired["metric"] = TASK.metric
 
     # ---- correction, each family of tests declared separately ---------------
-    # The ensemble pairs are the headline question and are corrected among
-    # themselves; the per-seed tests are a separate, larger family. Pooling
-    # them would let 15 exploratory tests inflate the correction on the 3
-    # that the experiment was actually built to answer.
+    # Families are declared by the question they answer, which is the same rule
+    # compare_highpower.py applies to the identical design. Two questions are
+    # asked of the ensembles -- "do the architectures differ?" and "does
+    # pooling beat picking one?" -- and a reader drawing a conclusion about
+    # one does not consult the other's tests, so they are corrected
+    # separately. The per-seed tests are a third, larger family; pooling them
+    # in would let 15 exploratory tests inflate the correction on the 6 the
+    # experiment was built to answer.
+    #
+    # Because the split is a judgement call and not a fact, the stricter
+    # reading -- both ensemble questions pooled into one family of 6 -- is
+    # also computed below and written to the same CSV, so no claim rests on
+    # the convention without the reader being able to see it.
+    is_ens = paired.seed == -1
+    is_cross = paired.model_a == "all-families"
     out = []
     for name, block in (
-        ("ensemble pairs", paired[paired.seed == -1]),
+        ("architecture pairs", paired[is_ens & ~is_cross]),
+        ("cross-family ensemble vs each single family", paired[is_ens & is_cross]),
         ("per-seed pairs", paired[paired.seed > 0]),
     ):
         block = block.copy().reset_index(drop=True)
@@ -181,10 +193,41 @@ def main() -> None:
         out.append(block)
 
     paired = pd.concat(out, ignore_index=True)
+
+    # ---- the stricter reading: both ensemble questions as one family -------
+    # Same 6 tests, one Holm correction instead of two. Reported alongside
+    # rather than instead, so a reader can see which conclusions depend on
+    # where the family boundary was drawn.
+    paired["p_holm_pooled"] = np.nan
+    paired["survives_pooled"] = pd.NA
+    pool_mask = paired.seed == -1
+    pool_p = paired.loc[pool_mask, "p_raw"].to_numpy()
+    pool_reject, pool_adj = holm(pool_p)
+    paired.loc[pool_mask, "p_holm_pooled"] = pool_adj
+    paired.loc[pool_mask, "survives_pooled"] = pool_reject
+
+    print("\n--- stricter reading: both ensemble questions pooled "
+          f"({int(pool_mask.sum())} tests, one correction) ---")
+    strict = paired[pool_mask]
+    print(strict[["model_a", "model_b", "p_raw", "p_holm",
+                  "survives", "p_holm_pooled", "survives_pooled"]]
+          .round(4).to_string(index=False))
+    flipped = strict[strict.survives.astype(bool)
+                     != strict.survives_pooled.astype(bool)]
+    if len(flipped):
+        print(f"  !! {len(flipped)} conclusion(s) depend on the family "
+              f"boundary:")
+        for _, r in flipped.iterrows():
+            print(f"     {r.model_a} vs {r.model_b}: "
+                  f"split p_holm={r.p_holm:.4f} -> "
+                  f"pooled p_holm={r.p_holm_pooled:.4f}")
+    else:
+        print("  every ensemble conclusion survives under both conventions.")
+
     paired.to_csv(f"{RESULTS_DIR}/scaling_paired.csv", index=False)
 
     # ---- the verdict -------------------------------------------------------
-    ens = paired[(paired.seed == -1)]
+    ens = paired[(paired.seed == -1) & (paired.model_a != "all-families")]
     print("\n\n================ VERDICT ================")
     print(f"test molecules: {len(y)} vs {BENCHMARK_N_TEST} on benchmark hERG "
           f"({len(y) / BENCHMARK_N_TEST:.1f}x)")

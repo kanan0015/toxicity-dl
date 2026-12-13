@@ -20,6 +20,7 @@ before submitting anything that quotes these numbers.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import pandas as pd
 
@@ -77,7 +78,9 @@ def main() -> None:
     c.check("  its CI upper bound", r["hi"], 0.0095, tol=1e-3)
     r = pair("morgan+xgboost", "chemberta")
     c.check("baseline - ChemBERTa difference", r["diff"], 0.0362)
-    c.check("  its Holm-adjusted p", r["p_holm"], 0.0012)
+    # Both multiple-testing conventions, so neither can drift unnoticed.
+    c.check("  its Holm-adjusted p (split by question)", r["p_holm"], 0.0006)
+    c.check("  its Holm-adjusted p (all 6 pooled)", r["p_holm_pooled"], 0.0012)
     r = pair("gnn", "chemberta")
     c.check("GNN - ChemBERTa difference", r["diff"], 0.0361)
 
@@ -104,8 +107,11 @@ def main() -> None:
         1 for _, g in panels
         if g.loc[g["naurc"].idxmin(), "signal"] == "confidence_ensemble"
     )
-    c.check("panels where confidence ranks first", float(wins),
-            float(len(panels)), tol=0.5)
+    # Both sides hard-coded against the prose: comparing wins to len(panels)
+    # would still pass if the panel count itself changed, which is exactly the
+    # drift the check exists to catch.
+    c.check("panels where confidence ranks first", float(wins), 8.0, tol=0.5)
+    c.check("signal panels", float(len(panels)), 8.0, tol=0.5)
 
     cal = pd.read_csv(f"{RESULTS_DIR}/scaling_calibration.csv").set_index("ensemble")
     c.check("cross-family ensemble AUROC",
@@ -115,7 +121,8 @@ def main() -> None:
 
     r = pair("all-families", "morgan+xgboost")
     c.check("cross-family - baseline", r["diff"], 0.0073)
-    c.check("  its Holm-adjusted p", r["p_holm"], 0.0468)
+    c.check("  its Holm-adjusted p (split by question)", r["p_holm"], 0.0312)
+    c.check("  its Holm-adjusted p (all 6 pooled)", r["p_holm_pooled"], 0.0468)
 
     # ---- finding 31: the fitted temperature --------------------------------
     print("\nfinding 31 -- a temperature fitted on held-out data")
@@ -178,7 +185,8 @@ def main() -> None:
     ties = arch[arch.model_b == "gnn"]
     # The headline of finding 32: fingerprints and the GNN tie on all three.
     c.check("baseline-vs-GNN contrasts that stay unresolved",
-            float((~ties.survives).sum()), float(len(ties)), tol=0.5)
+            float((~ties.survives).sum()), 3.0, tol=0.5)
+    c.check("baseline-vs-GNN contrasts tested", float(len(ties)), 3.0, tol=0.5)
     chem = arch[arch.model_b == "chemberta"]
     c.check("ChemBERTa resolvably worse contrasts",
             float((chem.survives & (chem["diff"] > 0)).sum()), 5.0, tol=0.5)
@@ -194,9 +202,59 @@ def main() -> None:
     from toxdl.data.herg_karim import load_task
     from toxdl.data.standardize import assert_no_leakage
 
-    train, valid, test = load_task(1)
-    leaked = assert_no_leakage(train, test) + assert_no_leakage(valid, test)
+    # All five seeds, not just seed 1: the split is cached, so the other four
+    # are nearly free, and a seed-dependent leak would be invisible otherwise.
+    leaked = 0
+    test_ids = None
+    for seed in (1, 2, 3, 4, 5):
+        train, valid, test = load_task(seed)
+        leaked += assert_no_leakage(train, test) + assert_no_leakage(valid, test)
+        ids = tuple(sorted(test["smiles_canonical"]))
+        if test_ids is None:
+            test_ids = ids
+        c.check(f"seed {seed} test split identical to seed 1",
+                float(ids == test_ids), 1.0, tol=0.5)
     c.check("molecules in both train/valid and test", float(leaked), 0.0, tol=0.5)
+
+    # ---- the prose itself ---------------------------------------------------
+    # Every check above compares a CSV against a number typed into this file,
+    # which catches the results drifting but not the write-up drifting. A
+    # p_holm of 0.0006 survived in the text of finding 29 after the family it
+    # came from was resized, because no check ever read the text. These do.
+    print("\nthe write-up")
+    docs = {
+        "FINDINGS.md": Path(f"{RESULTS_DIR}/FINDINGS.md").read_text(),
+        "README.md": Path("README.md").read_text(),
+    }
+    sp = pd.read_csv(f"{RESULTS_DIR}/scaling_paired.csv")
+    ens = sp[sp.seed == -1]
+    chem_pair = ens[(ens.model_a == "morgan+xgboost")
+                    & (ens.model_b == "chemberta")].iloc[0]
+    cyp_cross = hpp[(hpp.task == "cyp2c9") & (hpp.model_a == "all-families")
+                    & (hpp.model_b == "morgan+xgboost")].iloc[0]
+
+    required = [
+        # (document, string that must appear, why it is load-bearing)
+        ("FINDINGS.md", f"{chem_pair.p_holm:.4f}",
+         "finding 29's ChemBERTa ensemble p_holm"),
+        ("README.md", f"{chem_pair.p_holm:.4f}",
+         "the README's headline ChemBERTa p"),
+        ("FINDINGS.md", f"{cyp_cross.p_holm:.4f}",
+         "the convention-dependent cyp2c9 contrast, split reading"),
+        ("FINDINGS.md", f"{cyp_cross.p_holm_pooled:.4f}",
+         "the same contrast under the pooled reading"),
+    ]
+    for doc, needle, why in required:
+        c.check(f"{doc} quotes {needle} ({why})",
+                float(needle in docs[doc]), 1.0, tol=0.5)
+
+    # Numbers that were wrong once and must not come back.
+    for doc, needle in (("FINDINGS.md", "9 of 11 contrasts"),
+                        ("FINDINGS.md", "0.934 – 1.05 |"),
+                        ("FINDINGS.md", "74% of that test set"),
+                        ("README.md", "leak 74% of that test set")):
+        c.check(f"{doc} no longer contains {needle!r}",
+                float(needle not in docs[doc]), 1.0, tol=0.5)
 
     print(f"\n{c.n - len(c.failures)} of {c.n} checks pass")
     if c.failures:

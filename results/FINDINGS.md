@@ -959,20 +959,35 @@ difference that is really there**. No further analysis of the benchmark could
 separate those, because the limit was the test set, not the statistics.
 
 `herg_karim` is the same endpoint — hERG blockade — with **13,268 molecules
-after standardising** against the benchmark's 641. Same protocol throughout:
-fixed Bemis-Murcko scaffold test split, chosen once, identical for all five
-seeds, with only the train/valid boundary following the seed. Identical model
-constructors, `TrainConfig`, batch-size rule, early stopping, metric, and
-bootstrap.
+after standardising** against the benchmark's 641. Fixed Bemis-Murcko scaffold
+test split, chosen once, identical for all five seeds, with only the
+train/valid boundary following the seed. Identical model constructors,
+`TrainConfig`, batch-size rule, early stopping, metric, and bootstrap.
+
+**What the split rule actually does, and why it matters below.** The test set
+is filled smallest-scaffold-group-first, so all 2,654 test molecules are
+*singleton* scaffolds while 1,173 other singletons stay in the training pool.
+This guarantees zero scaffold leakage, but it is not the same construction as
+`admet_group`'s scaffold split, and the test set is deliberately the most
+chemically isolated fifth of the data — a hard split, not a representative
+one. One consequence is load-bearing further down: the 8.7-point class-balance
+gap (51.8% positive in dev, 43.1% in test) is a deterministic artefact of this
+selection rule, not a property of the dataset, whose overall rate is 50.1%.
 
 **The safety constraint that shapes the whole experiment.** 92 of the 124
-benchmark hERG test molecules are inside `herg_karim`, and 362 of its 517
-train+valid molecules. A model trained here and scored on the benchmark test
-set would have seen **74% of that test set during training** and would post a
+benchmark hERG test molecules (74%) are inside `herg_karim`, and 362 of its
+517 train+valid molecules. 75 of those 92 fall in `herg_karim`'s own
+train+valid pool, so a model trained here and scored on the benchmark test set
+would have seen **60% of that test set during training** and would post a
 spectacular, meaningless number. So the two hERG results are two separate
 experiments and are never pooled, and nothing trained here is ever scored
 there. This is the single easiest way to fabricate a state-of-the-art result
 on this endpoint by accident.
+
+The two datasets also *disagree* on the molecules they share: of the 92
+overlapping molecules, only 81 carry the same label. That 12% disagreement is
+a second reason not to pool them, and a caveat on reading the benchmark and
+`herg_karim` AUROCs as measurements of exactly the same quantity.
 
 ### The measurement finally has resolution
 
@@ -990,18 +1005,23 @@ on this endpoint by accident.
 | Message-passing GNN | 0.8402 | 0.0066 | **0.8581** |
 | ChemBERTa-2 (MLM) | 0.8153 | 0.0044 | 0.8220 |
 
-Paired bootstrap on the ensembles, 10,000 resamples, Holm-corrected over a
-declared family of 6 tests (the 3 architecture pairs plus the 3 cross-family
-ensemble contrasts of finding 30 — pooled into one family because correcting
-them separately would understate the multiplicity):
+Paired bootstrap on the ensembles, 10,000 resamples. Families are declared by
+the question they answer — the 3 architecture pairs here, the 3 cross-family
+ensemble contrasts of finding 30 separately — which is the same rule
+`compare_highpower.py` applies to the identical design. Because that boundary
+is a judgement call and not a fact, the stricter reading (all 6 ensemble tests
+as one family) is computed alongside it and written to the same CSV:
 
-| pair | difference | 95% CI | p_holm | verdict |
-|------|-----------|--------|--------|---------|
-| baseline − GNN | +0.0002 | [−0.0091, +0.0095] | 0.950 | **tied** |
-| baseline − ChemBERTa | +0.0362 | [+0.0246, +0.0479] | **0.0012** | baseline better |
-| GNN − ChemBERTa | +0.0361 | [+0.0244, +0.0478] | **0.0012** | GNN better |
+| pair | difference | 95% CI | p_holm | strict p_holm | verdict |
+|------|-----------|--------|--------|---------------|---------|
+| baseline − GNN | +0.0002 | [−0.0091, +0.0095] | 0.950 | 0.950 | **tied** |
+| baseline − ChemBERTa | +0.0362 | [+0.0246, +0.0479] | **0.0006** | 0.0012 | baseline better |
+| GNN − ChemBERTa | +0.0361 | [+0.0244, +0.0478] | **0.0006** | 0.0012 | GNN better |
 
-**2 of the 3 architecture pairs separate**, and 5 of all 6 tests do.
+**2 of the 3 architecture pairs separate**, and 5 of all 6 ensemble tests do.
+Every one of those verdicts is the same under both conventions, so nothing in
+this finding depends on where the family boundary was drawn. (One claim in
+finding 32 does; it is flagged there.)
 
 **1. Fingerprints and the GNN are genuinely equivalent — this is now a
 positive result, not an absence of one.** The difference is 0.0002 with an
@@ -1061,7 +1081,12 @@ instead.
 
 | | benchmark (96 molecules) | herg_karim (2,654) |
 |---|---|---|
-| random-ordering nAURC, 5th–95th pct | 0.70 – 1.30 | **0.934 – 1.05** |
+| random-ordering nAURC, 5th–95th pct | 0.70 – 1.30 | **0.934 – 1.066** |
+
+The range is the envelope over all 8 panels (4 ensembles × 2 risk variants):
+the 5th percentile runs 0.9341–0.9453 and the 95th runs 1.0520–1.0659. A
+27.6× larger test set narrows the null by about 4.6×, against the 5.3× that
+1/√n predicts.
 
 The metric is now usable at face value. Everything below is measured against
 a bar that is finally close to its theoretical value of 1.0.
@@ -1140,18 +1165,20 @@ Pooling three inductive biases beats the best single family on all three
 measures at once. **Tested, not asserted** — a 0.007 margin is a quarter of
 the marginal detection floor, so only a paired bootstrap can speak to it:
 
-| contrast | difference | 95% CI | p_holm |
-|---|---|---|---|
-| all-families − Morgan+XGBoost | +0.0073 | [+0.0011, +0.0136] | **0.0468** |
-| all-families − GNN | +0.0074 | [+0.0013, +0.0135] | **0.0468** |
-| all-families − ChemBERTa-2 | +0.0435 | [+0.0362, +0.0509] | 0.0012 |
+| contrast | difference | 95% CI | p_holm | strict p_holm |
+|---|---|---|---|---|
+| all-families − Morgan+XGBoost | +0.0073 | [+0.0011, +0.0136] | **0.0312** | 0.0468 |
+| all-families − GNN | +0.0074 | [+0.0013, +0.0135] | **0.0312** | 0.0468 |
+| all-families − ChemBERTa-2 | +0.0435 | [+0.0362, +0.0509] | 0.0006 | 0.0012 |
 
-All three survive Holm over the 6-test family, but the two that matter do so
-**only just** — p_holm = 0.047 against a 0.05 threshold, with lower interval
-bounds of 0.001. The honest statement is *a small, real, and marginally
-resolvable gain*, not a comfortable one. It would not survive a stricter
-correction or a sixth comparison, and it should be reported with the interval
-attached rather than as "ensembling wins".
+All three survive Holm under both conventions — the 3-test family this
+question declares, and the stricter 6-test pooling with finding 29's
+architecture pairs — but the two that matter do so **only just**: p_holm 0.031
+rising to 0.047 against a 0.05 threshold, with lower interval bounds of 0.001.
+The honest statement is *a small, real, and marginally resolvable gain*, not a
+comfortable one. It would not survive a stricter correction again or a further
+comparison, and it should be reported with the interval attached rather than
+as "ensembling wins".
 
 With that caveat, this replicates finding 11's cross-family rescue on a test
 set that can actually see it, and it is the project's one *actionable*
@@ -1219,6 +1246,30 @@ asymmetrically will manufacture an effect of the same size as the effects this
 project is trying to measure.* It is the fourth time in this project a result
 has turned out to be an artefact of the measurement rather than the model.
 
+**What this check does and does not establish.** It is close to tautological
+by construction: with the risk vector held fixed, a strictly monotone
+transform produces an identical argsort, so nAURC *cannot* move unless float
+arithmetic collapses distinct values into ties. The only failure mode it can
+detect is exactly that — which is a real one, and is the one it caught — so it
+is not vacuous, but it is not independent evidence either. Two scope limits
+follow. The variant is irrelevant: brier passes identically, because the
+invariance comes from the ordering and not from the risk being uncoupled from
+the probability. And the brier result depends on the **frozen ruler** — risk
+measured from the *uncalibrated* ensemble:
+
+| ruler | error01 | brier |
+|---|---|---|
+| frozen (as reported) | 0.000e+00 | 0.000e+00 |
+| recomputed from the calibrated probability | 0.000e+00 | **4.395e-02** |
+
+So the honest statement is narrower than "scaling changes nothing" but still
+real: under temperature scaling the *ranking* is untouched, and `error01`
+selective performance is untouched even when the ruler moves, because a
+monotone transform about 0.5 cannot flip a thresholded decision. Brier-based
+selective risk does move, by about the size of the effects this project
+measures elsewhere, once the risk is recomputed from the calibrated
+probability — which is what a user of a calibrated model would actually see.
+
 ### Confidence still wins after a real calibration
 
 | family | risk | nAURC(confidence) − nAURC(disagreement) | 95% CI | survives Holm |
@@ -1277,12 +1328,15 @@ grazes zero, and on that task the baseline is itself the weakest of the two
 non-transformer families, so the comparison it fails is the easier one.
 
 **3. Cross-family ensembling is no longer marginal.** On `herg_karim` it
-cleared correction at p_holm = 0.047, which finding 30 flagged as "a small,
-real, and marginally resolvable gain". Here it beats the fingerprint baseline
-on **all three** tasks (p_holm 0.0018, 0.0104, 0.0372) and 7 of 9 contrasts
-overall. Pooling the three families, including the transformer that loses
-everywhere on its own, is the project's one recommendation that now has four
-endpoints behind it.
+cleared correction at p_holm = 0.031 (0.047 pooled), which finding 30 flagged
+as "a small, real, and marginally resolvable gain". Here it beats the
+fingerprint baseline on **all three** tasks (p_holm 0.0018, 0.0104, 0.0372)
+and 7 of 9 contrasts overall. The cyp2c9 contrast is the one result in this
+finding that depends on the multiple-testing convention: pooling all 18 tests
+into one family moves it to 0.0868 and the count to two of three tasks, 6 of 9
+contrasts. Pooling the three model families, including the transformer that
+loses everywhere on its own, is the project's one recommendation that now has
+four endpoints behind it either way.
 
 ### What this does to the project's claims
 
@@ -1290,12 +1344,31 @@ endpoints behind it.
 |---|---|---|
 | fingerprints ≈ GNN | 1 endpoint, imported dataset | **4 endpoints, 3 canonical** |
 | ChemBERTa-2 is worse | 2 contrasts | **7 of 8 contrasts** |
-| pool families, don't pick one | marginal, p=0.047 | **4 endpoints, 9 of 11 contrasts** |
+| pool families, don't pick one | marginal, p=0.031 | **4 endpoints, 10 of 12 contrasts** |
 
 The four-task null result is now bracketed on both sides: it is not that these
 architectures cannot be told apart, it is that 96–132 molecules cannot tell
 them apart. Given enough test molecules the ordering is stable, repeatable
 across unrelated endpoints, and the same every time.
+
+Three qualifications on that table, so it is not read as stronger than it is.
+**First, only `herg_karim` supports a positive equivalence claim.** Its
+baseline-vs-GNN interval is narrow enough to exclude a meaningful gap; the
+three CYP ties are ordinary non-significant results (p_holm 0.229, 0.251,
+0.597) with intervals of width 0.014–0.023, so they are consistent with
+equivalence rather than evidence for it. **Second, the equivalence is between
+the 5-seed ensembles, not between the architectures.** Single models disagree
+— the baseline beats the GNN in 5 of 5 seeds, by 0.0036 to 0.0192, and 3 of
+those 5 per-seed tests survive Holm — and the paired bootstrap resamples
+molecules while conditioning on those five trained models, so its margin
+(0.0095) is narrower than the GNN's own seed-to-seed spread (std 0.0066,
+single-seed AUROC 0.833–0.849). Training randomness is not inside the
+interval. **Third, one of the 12 pooling contrasts is convention-dependent**:
+cyp2c9 all-families vs baseline survives at p_holm 0.0372 under the
+split-by-question families and fails at 0.0868 with all 18 tests pooled. Under
+the stricter reading the count is 9 of 12 and the ensemble beats the baseline
+on two of three CYP tasks rather than three. Both readings are in
+`highpower_paired.csv`.
 
 ### Two caveats, neither load-bearing
 

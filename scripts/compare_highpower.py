@@ -141,7 +141,13 @@ def main() -> None:
     # Two pre-specified families of tests, corrected separately because they
     # answer two different questions. Pooling them would let the ensembling
     # question inflate the correction on the architecture question, which is
-    # the one this script exists to answer.
+    # the one this script exists to answer. compare_scaling.py declares its
+    # families by the same rule, on the same design.
+    #
+    # The split is a judgement call, so the stricter reading -- all 18 tests
+    # as one family -- is computed below and written to the same CSV. One
+    # conclusion depends on which convention is used, and saying so is
+    # cheaper than defending the convention.
     out = []
     for name, rows in (("architecture pairs", arch_rows),
                        ("cross-family ensemble vs each single family", cross_rows)):
@@ -164,6 +170,27 @@ def main() -> None:
         out.append(blk)
 
     paired = pd.concat(out, ignore_index=True)
+
+    # ---- the stricter reading: all 18 tests as one family ------------------
+    pool_reject, pool_adj = holm(paired["p_raw"].to_numpy())
+    paired["p_holm_pooled"] = pool_adj
+    paired["survives_pooled"] = pool_reject
+
+    print("\n\n================ STRICTER READING: ALL "
+          f"{len(paired)} TESTS POOLED ================")
+    print(f"survives Holm: split-by-question {int(paired.survives.sum())}, "
+          f"pooled {int(pool_reject.sum())}")
+    flipped = paired[paired.survives.astype(bool) != pool_reject]
+    if len(flipped):
+        print(f"  !! {len(flipped)} conclusion(s) depend on the family "
+              f"boundary:")
+        for _, r in flipped.iterrows():
+            print(f"     {r.task} {r.model_a} vs {r.model_b}: "
+                  f"split p_holm={r.p_holm:.4f} -> "
+                  f"pooled p_holm={r.p_holm_pooled:.4f}")
+    else:
+        print("  every conclusion survives under both conventions.")
+
     paired.to_csv(f"{RESULTS_DIR}/highpower_paired.csv", index=False)
 
     # ---- the replication verdict -------------------------------------------

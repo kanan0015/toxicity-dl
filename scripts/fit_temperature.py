@@ -166,7 +166,16 @@ def main() -> None:
 
             # Prediction 1: the confidence ordering is unchanged, so nAURC
             # must be identical to the last bit. Tested on error01, the risk
-            # variant that is not itself a function of the probability.
+            # variant that is not itself a function of the probability --
+            # though note that brier passes too as long as the ruler is held
+            # fixed, since the invariance comes from the argsort and not from
+            # the choice of variant. What the test can actually detect is
+            # therefore narrow: a monotone transform cannot reorder anything,
+            # so the only failure mode left is float or clip asymmetry
+            # collapsing distinct confidences into ties on one side of the
+            # comparison. That is a real failure mode -- it is what produced
+            # the 9.8e-03 artefact this reference fixes -- but the check
+            # should not be read as evidence for anything wider.
             #
             # The reference is pt put through the SAME round trip at T = 1,
             # not raw pt. to_logit clips at EPS, and clipping is not
