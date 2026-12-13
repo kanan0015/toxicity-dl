@@ -1,9 +1,22 @@
 # Predicting drug toxicity with graph and transformer models
 
-Deep Learning course project (KU Leuven). Compares a message-passing GNN, a
-pretrained SMILES transformer, and a fingerprint baseline on four TDC ADMET
-toxicity tasks, then asks the question that matters once no architecture wins:
-given a prediction, can the model tell us whether to trust it?
+Deep Learning course project (KU Leuven).
+
+**What this is for.** Drug safety screening. Candidate molecules are tested
+for unwanted effects — blocking the hERG cardiac ion channel, mutagenicity,
+liver injury, acute toxicity — so that dangerous compounds are *discarded
+before they reach a human*. Models like these stand in for animal and clinical
+testing early in the pipeline, where the cost of a wrong answer is measured in
+patients. The whole value of the work is in rejecting molecules, and that is
+why most of this repository is about **when not to trust a prediction** rather
+than about squeezing out accuracy. Every dataset here is a public benchmark
+([Therapeutics Data Commons](https://tdcommons.ai/)) of published measurements
+on known compounds; nothing here designs molecules or proposes new ones.
+
+Compares a message-passing GNN, a pretrained SMILES transformer, and a
+fingerprint baseline on four TDC ADMET toxicity tasks, then asks the question
+that matters once no architecture wins: given a prediction, can the model tell
+us whether to trust it?
 
 ## Start here
 

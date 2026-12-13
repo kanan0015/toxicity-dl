@@ -1,5 +1,13 @@
 # Findings — 15 November
 
+> **Context.** Drug safety screening: predicting which candidate molecules
+> cause unwanted effects (hERG cardiac channel blockade, mutagenicity, liver
+> injury, acute toxicity) so they can be discarded before reaching a human.
+> All data are public benchmarks of published measurements on known compounds
+> from [Therapeutics Data Commons](https://tdcommons.ai/). Nothing here
+> designs or proposes molecules. The emphasis throughout is on knowing when a
+> prediction should not be trusted.
+
 Fingerprint baseline and single-task GNN complete on all four tasks, 5 seeds,
 official TDC benchmark-group splits. Submitted as `report/intermediate_report.pdf`.
 
