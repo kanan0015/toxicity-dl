@@ -326,6 +326,14 @@ def load_numbers() -> dict:
         "cross_wins": int((cross.survives & (cross["diff"] > 0)).sum()
                           + (k_cross.survives & (k_cross["diff"] > 0)).sum()),
         "cross_n": int(len(cross) + len(k_cross)),
+        # The same count under the stricter convention, where every test in
+        # the experiment is one family rather than one family per question.
+        # Exactly one contrast flips (cyp2c9 all-families vs baseline), so
+        # quoting only the favourable reading would hide a real dependence
+        # on a judgement call.
+        "cross_wins_strict": int(
+            (cross.survives_pooled & (cross["diff"] > 0)).sum()
+            + (k_cross.survives_pooled & (k_cross["diff"] > 0)).sum()),
         "cross_cyp_wins": int((cross.survives & (cross["diff"] > 0)).sum()),
         "cross_cyp_n": int(len(cross)),
         "ens_all": float(cal.loc["all-families-scaling", "auroc"]),
@@ -340,6 +348,7 @@ def load_numbers() -> dict:
     assert n["cyp_ties"] == 3 and n["cyp_chem"] == 5, n
     assert n["cross_cyp_wins"] == 7, n["cross_cyp_wins"]
     assert n["cross_wins"] == 10 and n["cross_n"] == 12, n
+    assert n["cross_wins_strict"] == 9, n["cross_wins_strict"]
     return n
 
 
@@ -396,9 +405,33 @@ def build(template: str, out: str) -> None:
     # first and the left column is then spread to finish level with it.
     bottom = _results(slide, COL_R_X, top, COL_R_W, n)
     _left_column(slide, COL_L_X, top, COL_L_W, n, bottom)
+    _credits(slide, COL_R_X, bottom + 0.14, COL_R_W)
     prs.save(out)
     print(f"wrote {out}")
     return n
+
+
+def _credits(slide, x, y, w) -> None:
+    """Data and software attribution, in the smallest type on the sheet.
+
+    Every dataset here is someone else's published measurement and every
+    model is someone else's code. Naming them is not decoration; it is also
+    the fastest answer to "where did the data come from?" at the poster.
+    """
+    if y + 0.46 > PAGE_H - MARGIN:
+        raise SystemExit(
+            f"the credits line starts at {y:.2f} in and the page ends at "
+            f"{PAGE_H - MARGIN:.2f} in. Shorten a section rather than "
+            f"letting it print off the sheet."
+        )
+    _, tf = textbox(slide, x, y, w, 0.46)
+    para(tf, [("Data & software.", {"bold": True}),
+              ("  Datasets and splits: Therapeutics Data Commons "
+               "(tdcommons.ai), including herg_karim (Karim et al.) — "
+               "public benchmarks of published measurements. "
+               "ChemBERTa-2: DeepChem/ChemBERTa-77M-MLM. "
+               "RDKit · XGBoost · PyTorch Geometric · Transformers.", {})],
+         size=14, color=MUTED, line=1.0, space_after=0, first=True)
 
 
 def _left_column(slide, x, y, w, n, bottom) -> None:
@@ -469,13 +502,11 @@ def _data_blocks(n):
          "bullet": True, "space_after": 9},
         {"runs": [("Three more from the same group", {"bold": True}),
                   ("  \u2014 CYP2D6, CYP3A4 and CYP2C9, at 2,413\u20132,620 "
-                   "test molecules each. Standard tasks, left unused by a "
-                   "plan that picked the two smallest.", {})],
+                   "test molecules each, on canonical splits.", {})],
          "bullet": True, "space_after": 9},
         {"runs": [("herg_karim", {"bold": True, "font": MONO}),
                   ("  \u2014 13,268 molecules on the same endpoint as hERG, "
-                   "split to a fixed 2,654-molecule scaffold test set. This "
-                   "is what makes the measurement possible.", {})],
+                   "split to a fixed 2,654-molecule scaffold test set.", {})],
          "bullet": True, "space_after": 9},
         {"runs": "RDKit standardisation, Bemis\u2013Murcko scaffold splits, "
                  "five seeds per model, one fixed test set per task.",
@@ -542,9 +573,84 @@ def _pitfall_blocks(n):
 
 
 
+# Lifted out of _results so the card-height measurement and the rendered
+# paragraph read the identical runs. Two copies of a paragraph is how a card
+# gets sized for text that is no longer in it.
+def _resolution_body(n) -> list:
+    return [
+        ("Identical code, protocol and seeds; only the test set changes. "
+         "The null result was a measurement failure, not a fact about "
+         "architectures.", {"bold": True}),
+        ("  Ensembling is what rescues the GNN \u2014 five seeds move it "
+         "+0.018 against the baseline's +0.005, so a single-seed run would "
+         "have given the opposite answer. ", {}),
+        (f"Replicated on the three CYP endpoints: fingerprints and the GNN "
+         f"tie {n['cyp_ties']} of {n['cyp_tie_n']} times, ChemBERTa-2 is "
+         f"resolvably worse in {n['cyp_chem']} of {n['cyp_chem_n']} "
+         f"contrasts.", {"bold": True}),
+    ]
+
+
+def _abstention_body(n) -> list:
+    return [
+        (f"Declining the least confident half of the molecules cuts the error "
+         f"rate {n['err_full']:.3f} \u2192 {n['err_half']:.3f} and ", {}),
+        ("raises", {"bold": True}),
+        (f" AUROC {n['auroc_full']:.3f} \u2192 {n['auroc_half']:.3f}, using "
+         f"nothing but the model's own probability \u2014 no extra training. ",
+         {}),
+        ("Plain confidence beats ensemble disagreement in 8 of 8 panels",
+         {"bold": True}),
+        (", which is the opposite of what we proposed. Disagreement is badly "
+         "scaled rather than uninformative, and a temperature fitted on "
+         "held-out data makes it worse while leaving confidence untouched.",
+         {}),
+    ]
+
+
+_ABSTENTION_CAVEAT = [
+    ("Report the retained class balance, or the metric will lie to you.",
+     {"bold": True, "color": GOLD}),
+    ("  On 124 molecules the same procedure makes AUROC fall: hERG is 74% "
+     "positive, so abstention pushes the retained set toward one class. "
+     "A property of a small, imbalanced test set \u2014 not of abstention.",
+     {}),
+]
+
+
+def _figure_height(name: str, w: float) -> float:
+    """Height a PNG will occupy when placed at ``w`` inches wide.
+
+    Read from the file rather than hard-coded. The hard-coded version drifted
+    the moment a figure was regenerated with different y-tick labels: the
+    tight bounding box changed the aspect ratio, the layout below it kept
+    using the old height, and a paragraph rendered outside its own card.
+    """
+    from PIL import Image
+
+    px_w, px_h = Image.open(f"{RESULTS_DIR}/{name}").size
+    return w * px_h / px_w
+
+
 def _results(slide, x, y, w, n) -> None:
     """Right column: Results/Discussion, then Conclusion/Future Work."""
-    h = 17.55
+    fig1 = _figure_height("poster_scaling_resolution_a1.png", w)
+    fig2 = _figure_height("poster_abstention_signals_a1.png", w)
+
+    # The closing two paragraphs are the only part of this card whose height
+    # depends on how the text wraps, so they are measured rather than
+    # allowed for. A guessed allowance is what put the last line of the
+    # class-balance caveat outside the card.
+    body1 = (_wrapped_lines(_resolution_body(n), 20, w) * 20
+             * _line_box() * 1.0) / 72 * FIT_MARGIN
+    tail = (_wrapped_lines(_abstention_body(n), 20, w) * 20 * _line_box() * 0.95
+            + 8
+            + _wrapped_lines(_ABSTENTION_CAVEAT, 19, w) * 19 * _line_box()
+            * 0.98) / 72 * FIT_MARGIN
+
+    # Mirrors the advances below, in the same order, so the two cannot drift.
+    h = (0.20 + 0.62 + 0.78 + fig1 + 0.14 + 1.62 + body1 + 0.28
+         + 0.72 + fig2 + 0.12 + tail + 0.26)
     card(slide, x - 0.22, y - 0.20, w + 0.44, h)
     yy = heading(slide, x, y, w, "Results / Discussion")
 
@@ -554,10 +660,13 @@ def _results(slide, x, y, w, n) -> None:
 
     slide.shapes.add_picture(f"{RESULTS_DIR}/poster_scaling_resolution_a1.png",
                              Inches(x), Inches(yy + 0.78), width=Inches(w))
-    yy2 = yy + 0.78 + 3.92 + 0.14
+    yy2 = yy + 0.78 + fig1 + 0.14
 
     _stat_row(slide, x, yy2, w, [
-        ("Fingerprints vs GNN", f"{n['tie_diff']:+.3f} ± "
+        # Four decimals on the difference, three on the margin. At three the
+        # difference renders as "+0.000", which reads as an exact zero rather
+        # than as a measured value that is small.
+        ("Fingerprints vs GNN", f"{n['tie_diff']:+.4f} ± "
                                 f"{(n['tie_hi'] - n['tie_lo']) / 2:.3f}",
          "a measured tie", TEAL),
         ("ChemBERTa-2 deficit", f"{-n['chem_diff']:.3f}",
@@ -567,20 +676,10 @@ def _results(slide, x, y, w, n) -> None:
     ])
     yy2 += 1.62
 
-    _, tf = textbox(slide, x, yy2, w, 1.95)
-    para(tf, [
-        ("Identical code, protocol and seeds; only the test set changes. "
-         "The null result was a measurement failure, not a fact about "
-         "architectures.", {"bold": True}),
-        ("  Ensembling is what rescues the GNN — five seeds move it "
-         "+0.018 against the baseline's +0.005, so a single-seed run would "
-         "have given the opposite answer. ", {}),
-        (f"Replicated on the three CYP endpoints: fingerprints and the GNN "
-         f"tie {n['cyp_ties']} of {n['cyp_tie_n']} times, ChemBERTa-2 is "
-         f"resolvably worse in {n['cyp_chem']} of {n['cyp_chem_n']} "
-         f"contrasts.", {"bold": True}),
-    ], size=20, space_after=0, line=1.0, first=True)
-    yy2 += 2.05
+    _, tf = textbox(slide, x, yy2, w, body1 + 0.2)
+    para(tf, _resolution_body(n), size=20, space_after=0,
+         line=1.0, first=True)
+    yy2 += body1 + 0.28
 
     _, tf = textbox(slide, x, yy2, w, 0.75)
     para(tf, "2.  Abstention buys what the architecture could not",
@@ -588,32 +687,14 @@ def _results(slide, x, y, w, n) -> None:
 
     slide.shapes.add_picture(f"{RESULTS_DIR}/poster_abstention_signals_a1.png",
                              Inches(x), Inches(yy2 + 0.72), width=Inches(w))
-    yy2 += 0.72 + 5.04 + 0.12
+    yy2 += 0.72 + fig2 + 0.12
 
-    _, tf = textbox(slide, x, yy2, w, 2.4)
-    para(tf, [
-        (f"Declining the least confident half of the molecules cuts the error "
-         f"rate {n['err_full']:.3f} → {n['err_half']:.3f} and ", {}),
-        ("raises", {"bold": True}),
-        (f" AUROC {n['auroc_full']:.3f} → {n['auroc_half']:.3f}, using "
-         f"nothing but the model's own probability — no extra training. ",
-         {}),
-        ("Plain confidence beats ensemble disagreement in 8 of 8 panels",
-         {"bold": True}),
-        (", which is the opposite of what we proposed. Disagreement is badly "
-         "scaled rather than uninformative, and a temperature fitted on "
-         "held-out data makes it worse while leaving confidence untouched.",
-         {}),
-    ], size=20, space_after=8, first=True)
-    para(tf, [("Report the retained class balance, or the metric will lie "
-               "to you.", {"bold": True, "color": GOLD}),
-              ("  On 124 molecules the same procedure makes AUROC fall, "
-               "because hERG is 74% positive and abstention pushes the "
-               "retained set toward one class. That is a property of a small, "
-               "imbalanced test set — not of abstention.", {})],
-         size=19, color=MUTED, space_after=0, line=0.98)
+    _, tf = textbox(slide, x, yy2, w, tail + 0.2)
+    para(tf, _abstention_body(n), size=20, space_after=8, first=True)
+    para(tf, _ABSTENTION_CAVEAT, size=19, color=MUTED, space_after=0,
+         line=0.98)
 
-    y2 = y + h + 0.42
+    y2 = y + h + 0.20
     return _conclusion(slide, x, y2, w, n)
 
 
@@ -632,40 +713,60 @@ def _stat_row(slide, x, y, w, items) -> None:
 
 
 def _conclusion(slide, x, y, w, n) -> float:
-    h = 5.30
+    # Grown from 5.30 when the scope caveat and the dropped-deliverable
+    # bullet were added. The card is a background rectangle and does not
+    # clip, so a card that is too short spills its own text below itself.
+    h = 5.08
     card(slide, x - 0.22, y - 0.20, w + 0.44, h, fill=CARD_WARM)
     yy = heading(slide, x, y, w, "Conclusion / Future Work", color=SLATE)
 
     half = (w - 0.5) / 2
     _, tf = textbox(slide, x, yy + 0.06, half, h - 1.0)
-    para(tf, "What we conclude", size=20, bold=True, color=GOLD,
+    para(tf, "What we conclude", size=19, bold=True, color=GOLD,
          space_after=7, first=True)
-    para(tf, "Test-set size, not architecture, produced the original null "
-             "result. Fingerprints and the GNN are equivalent; ChemBERTa-2 "
-             "is worse on four endpoints.",
-         size=19, bullet=True, space_after=6)
+    para(tf, [("Test-set size, not architecture, produced the null result.",
+               {"bold": True}),
+              ("  Fingerprints and the GNN are equivalent as 5-seed "
+               "ensembles; ChemBERTa-2 is worse on all four high-resolution "
+               "endpoints.", {})],
+         size=18, bullet=True, space_after=4)
+    # Styled as a caveat rather than left as an unbulleted sentence between
+    # two bullets, where it reads as a formatting accident instead of as the
+    # qualification it is.
+    para(tf, [("Scope.", {"bold": True, "color": GOLD}),
+              ("  A verdict on the MLM checkpoint, not on transformers: the "
+               "MTR checkpoint posts our best benchmark hERG score.", {})],
+         size=16, color=MUTED, line=0.98, space_after=7)
     para(tf, [("Pool the families rather than picking one", {"bold": True}),
               (f"  — on herg_karim the 15-member ensemble reaches "
                f"{n['ens_all']:.4f} against the best single family's "
-               f"{n['ens_best']:.4f}, and across all four endpoints it wins "
-               f"{n['cross_wins']} of {n['cross_n']} contrasts.", {})],
-         size=19, bullet=True, space_after=6)
-    para(tf, "Spend the effort on knowing when to abstain, not on the "
-             "architecture.",
-         size=19, bullet=True, space_after=0)
+               f"{n['ens_best']:.4f}, winning {n['cross_wins']} of "
+               f"{n['cross_n']} contrasts across four endpoints "
+               f"({n['cross_wins_strict']} of {n['cross_n']} under the "
+               f"stricter correction).", {})],
+         size=18, bullet=True, space_after=6)
+    para(tf, "Spend the effort on when to abstain, not on the architecture.",
+         size=18, bullet=True, space_after=0)
 
     _, tf = textbox(slide, x + half + 0.5, yy + 0.06, half, h - 1.0)
-    para(tf, "Future work", size=20, bold=True, color=GOLD, space_after=7,
+    para(tf, "Future work", size=19, bold=True, color=GOLD, space_after=7,
          first=True)
     para(tf, "Conformal prediction, for an abstention rule with a coverage "
              "guarantee rather than a measured one.",
-         size=19, bullet=True, space_after=6)
+         size=18, bullet=True, space_after=6)
     para(tf, "The remaining 15 ADMET tasks, to test whether the tie holds "
              "where the chemistry is less like hERG.",
-         size=19, bullet=True, space_after=6)
-    para(tf, "A test split that is representative as well as leak-free: ours "
-             "is singleton scaffolds only, which makes it unusually hard.",
-         size=19, bullet=True, space_after=0)
+         size=18, bullet=True, space_after=6)
+    para(tf, "A split that is representative as well as leak-free: ours is "
+             "singleton scaffolds only, so unusually hard.",
+         size=18, bullet=True, space_after=6)
+    # A deliverable the proposal named and we did not build. Stating the
+    # reason on the poster is cheaper than being asked why it is missing.
+    para(tf, [("Planned and dropped, with reason:", {"bold": True,
+                                                     "color": GOLD}),
+              ("  a graph + text fusion model — ChemBERTa-2 is the weakest "
+               "family wherever the comparison resolves.", {})],
+         size=18, bullet=True, space_after=0)
     return y - 0.20 + h
 
 

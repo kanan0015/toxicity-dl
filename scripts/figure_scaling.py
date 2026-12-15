@@ -59,6 +59,22 @@ SIGNAL_LABELS = {
     "distance_to_train": "Distance to training set",
 }
 
+# The bar chart shows all six signals, where the three names above are
+# ambiguous -- two of the six are confidence and two are disagreement, so
+# "Confidence" alone does not say which. The curve annotations keep the short
+# names because they sit inside the plot area next to their own line.
+#
+# Falling back to the raw column name, as this did, printed "epistemic mi" and
+# "confidence single" on a printed A1 sheet.
+BAR_LABELS = {
+    "confidence_ensemble": "Confidence (ensemble)",
+    "confidence_single": "Confidence (single model)",
+    "aleatoric": "Aleatoric (data noise)",
+    "epistemic_var": "Disagreement (variance)",
+    "epistemic_mi": "Disagreement (mutual information)",
+    "distance_to_train": "Distance to training set",
+}
+
 TEXT_PRIMARY = "#191919"
 TEXT_SECONDARY = "#666666"
 GRID = "#cccccc"
@@ -335,7 +351,7 @@ def abstention_figure(poster: bool = False) -> None:
 
     ax.set_yticks(range(len(s)))
     ax.set_yticklabels(
-        [SIGNAL_LABELS.get(v, v.replace("_", " ")) for v in s["signal"]],
+        [BAR_LABELS[v] for v in s["signal"]],
         fontsize=8.5 * FS, color=TEXT_PRIMARY,
     )
     ax.set_xlabel("normalised AURC   (0 = oracle, 1 = chance;  lower is better ←)",
