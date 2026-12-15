@@ -46,8 +46,22 @@ N_BOOT = 10000
 # Benchmark hERG, for the side-by-side. From results/family_paired.csv and
 # finding 2; hard-coded only for the printed contrast, never used in a test.
 BENCHMARK_N_TEST = 124
-BENCHMARK_CI_WIDTH = 0.181
 BENCHMARK_GNN_MINUS_BASE = -0.0516
+
+
+def benchmark_ci_width() -> float:
+    """The best benchmark-hERG *ensemble*'s 95% CI width.
+
+    Read rather than hard-coded, and specifically the ensemble's, because the
+    0.181 that used to sit here is a *single model's* interval (finding 2).
+    Comparing it against herg_karim's ensemble interval overstated the
+    narrowing as 6.5x: like for like, the best ensemble goes 0.173 -> 0.028,
+    which is 6.2x. The weaker number is the true one.
+    """
+    bench = pd.read_csv(f"{RESULTS_DIR}/family_scores.csv")
+    bench = bench[(bench.task == "herg") & bench.model.isin(FAMILIES)]
+    best = bench.loc[bench["ensemble"].idxmax()]
+    return float(best["ens_ci_width"])
 
 
 def available(model: str) -> bool:
@@ -231,10 +245,13 @@ def main() -> None:
     print("\n\n================ VERDICT ================")
     print(f"test molecules: {len(y)} vs {BENCHMARK_N_TEST} on benchmark hERG "
           f"({len(y) / BENCHMARK_N_TEST:.1f}x)")
-    base_width = float(scores["ens_ci_width"].min())
-    print(f"narrowest ensemble 95% CI: {base_width:.4f} vs "
-          f"{BENCHMARK_CI_WIDTH:.3f} on benchmark hERG "
-          f"({BENCHMARK_CI_WIDTH / base_width:.1f}x narrower)")
+    # Best ensemble on each side, so the two intervals describe the same kind
+    # of estimator.
+    base_width = float(scores.loc[scores["ensemble"].idxmax(), "ens_ci_width"])
+    bench_width = benchmark_ci_width()
+    print(f"best ensemble 95% CI: {base_width:.4f} vs "
+          f"{bench_width:.4f} on benchmark hERG "
+          f"({bench_width / base_width:.1f}x narrower)")
 
     survivors = ens[ens.survives]
     if len(survivors):

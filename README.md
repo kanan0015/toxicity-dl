@@ -44,7 +44,7 @@ That leaves an ambiguity no further statistics on those four tasks can settle:
 are the families alike, or are 124 test molecules too few to see the
 difference? So we re-ran the same endpoint on **`herg_karim`, 13,268 molecules
 with a 2,654-molecule scaffold test split** — same code, same protocol, same
-seeds, 21× the test set and a 95% interval 6.5× narrower. The answer is both:
+seeds, 21× the test set and a 95% interval 6.2× narrower. The answer is both:
 
 - **Morgan fingerprints and the GNN are genuinely equivalent**, as 5-seed
   ensembles: +0.0002, 95% CI [−0.009, +0.009]. The interval *excludes* the

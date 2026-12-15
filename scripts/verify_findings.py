@@ -72,6 +72,19 @@ def main() -> None:
         assert len(hit) == 1, f"expected exactly one row for {a} vs {b}"
         return hit.iloc[0]
 
+    # The resolution headline, best ensemble against best ensemble. Checked
+    # because an earlier version of the table paired a single-model interval
+    # on one side with an ensemble interval on the other and claimed 6.5x.
+    FAMS = ["morgan+xgboost", "gnn", "chemberta"]
+    bsc = pd.read_csv(f"{RESULTS_DIR}/family_scores.csv")
+    bsc = bsc[(bsc.task == "herg") & bsc.model.isin(FAMS)]
+    ssc = pd.read_csv(f"{RESULTS_DIR}/scaling_scores.csv")
+    bw = float(bsc.loc[bsc["ensemble"].idxmax(), "ens_ci_width"])
+    sw = float(ssc.loc[ssc["ensemble"].idxmax(), "ens_ci_width"])
+    c.check("benchmark hERG best-ensemble CI width", bw, 0.1725, tol=1e-3)
+    c.check("herg_karim best-ensemble CI width", sw, 0.0280, tol=1e-3)
+    c.check("  how much narrower", bw / sw, 6.2, tol=0.05)
+
     r = pair("morgan+xgboost", "gnn")
     c.check("baseline - GNN difference", r["diff"], 0.0002)
     c.check("  its CI lower bound", r["lo"], -0.0091, tol=1e-3)
@@ -252,7 +265,9 @@ def main() -> None:
     for doc, needle in (("FINDINGS.md", "9 of 11 contrasts"),
                         ("FINDINGS.md", "0.934 – 1.05 |"),
                         ("FINDINGS.md", "74% of that test set"),
-                        ("README.md", "leak 74% of that test set")):
+                        ("README.md", "leak 74% of that test set"),
+                        ("FINDINGS.md", "| 0.181 | **0.0280**"),
+                        ("README.md", "6.5× narrower")):
         c.check(f"{doc} no longer contains {needle!r}",
                 float(needle not in docs[doc]), 1.0, tol=0.5)
 

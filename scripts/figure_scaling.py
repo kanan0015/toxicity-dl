@@ -65,6 +65,23 @@ GRID = "#cccccc"
 
 FAMILIES = ["morgan+xgboost", "gnn", "chemberta"]
 
+# Every fontsize in this file is written as its on-screen value times FS, so
+# one number rescales all of them together. This exists for the A1 poster: a
+# figure drawn 11 inches wide and then printed 10.4 inches wide reproduces its
+# point sizes almost exactly, so the 8pt tick labels that read fine in a PDF
+# print at 8pt on a poster read from two metres away. Scaling the type up
+# before export is the only fix that keeps the line weights and layout the
+# figure was composed with. FS = 1.0 reproduces the committed figures byte for
+# byte; the poster build passes ~2 and writes to suffixed filenames.
+FS = 1.0
+SUFFIX = ""
+
+
+def _out(name: str) -> str:
+    """Output path for ``name``, with the run's suffix before the extension."""
+    stem, _, ext = name.rpartition(".")
+    return f"{RESULTS_DIR}/{stem}{SUFFIX}.{ext}"
+
 
 def _spines(ax, left: bool = False) -> None:
     for side in ("top", "right"):
@@ -73,7 +90,7 @@ def _spines(ax, left: bool = False) -> None:
     if left:
         ax.spines["left"].set_color(GRID)
     ax.spines["bottom"].set_color(GRID)
-    ax.tick_params(axis="both", length=0, labelsize=8, colors=TEXT_SECONDARY)
+    ax.tick_params(axis="both", length=0, labelsize=8 * FS, colors=TEXT_SECONDARY)
     ax.set_axisbelow(True)
 
 
@@ -103,7 +120,14 @@ def resolution_figure(poster: bool = False) -> None:
     hi = max(p[1]["ens_ci_hi"].max() for p in panels)
     pad = 0.04 * (hi - lo)
 
+    # At FS > 1 the canvas has to grow with the type or the layout breaks:
+    # the two panel titles run into each other and the rightmost "±" label is
+    # clipped. Type scales but tick labels, titles and the legend keep their
+    # *physical* band heights only if the figure gets taller and wider to
+    # match, so poster mode trades panel area for label room.
     figsize = (12.0, 2.9) if poster else (11, 3.4)
+    if poster and FS > 1.2:
+        figsize = (12.0 + 3.4 * (FS - 1.0), 2.9 + 1.5 * (FS - 1.0))
     fig, axes = plt.subplots(1, 2, figsize=figsize, sharex=True)
 
     for ax, (title, df, n_test) in zip(axes, panels):
@@ -131,24 +155,24 @@ def resolution_figure(poster: bool = False) -> None:
             ax.scatter([r["single_mean"]], [y + 0.2], s=22, facecolors="white",
                        edgecolors=color, linewidths=1.4, zorder=3)
             ax.annotate(f"{r['ensemble']:.3f}", (r["ensemble"], y),
-                        textcoords="offset points", xytext=(0, -14),
-                        ha="center", fontsize=8, color=TEXT_PRIMARY)
+                        textcoords="offset points", xytext=(0, -14 * FS),
+                        ha="center", fontsize=8 * FS, color=TEXT_PRIMARY)
             ax.annotate(f"±{r['ens_ci_width'] / 2:.3f}",
                         (r["ens_ci_hi"], y), textcoords="offset points",
-                        xytext=(6, -3), ha="left", fontsize=7.5,
+                        xytext=(6 * FS, -3 * FS), ha="left", fontsize=7.5 * FS,
                         color=TEXT_SECONDARY)
 
         ax.set_yticks(range(len(FAMILIES)))
         ax.set_yticklabels(
             [FAMILY_LABELS[f] for f in reversed(FAMILIES)]
             if title.startswith("Benchmark") else ["" for _ in FAMILIES],
-            fontsize=8.5, color=TEXT_PRIMARY,
+            fontsize=8.5 * FS, color=TEXT_PRIMARY,
         )
         ax.set_ylim(-0.6, len(FAMILIES) - 0.3)
         ax.set_xlim(lo - pad, hi + pad)
-        ax.set_title(f"{title}   n = {n_test:,}", fontsize=10,
+        ax.set_title(f"{title}   n = {n_test:,}", fontsize=10 * FS,
                      color=TEXT_PRIMARY, pad=8)
-        ax.set_xlabel("AUROC   (higher is better →)", fontsize=8,
+        ax.set_xlabel("AUROC   (higher is better →)", fontsize=8 * FS,
                       color=TEXT_SECONDARY)
         ax.grid(axis="x", alpha=0.25, linewidth=0.6)
         _spines(ax)
@@ -157,7 +181,7 @@ def resolution_figure(poster: bool = False) -> None:
         fig.suptitle(
             "Same endpoint, same models, same code — only the test set "
             "size differs",
-            fontsize=11.5, color=TEXT_PRIMARY, y=1.06,
+            fontsize=11.5 * FS, color=TEXT_PRIMARY, y=1.06,
         )
     # Legend below the panels rather than above them. Above, it has to share a
     # band with the suptitle and both panel titles, and matplotlib will not
@@ -169,7 +193,7 @@ def resolution_figure(poster: bool = False) -> None:
         for f in FAMILIES
     ]
     fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False,
-               bbox_to_anchor=(0.5, 0.12 if poster else 0.04), fontsize=9,
+               bbox_to_anchor=(0.5, 0.12 if poster else 0.04), fontsize=9 * FS,
                labelcolor=TEXT_PRIMARY, columnspacing=2.4, handletextpad=0.6)
 
     # The encoding belongs in a caption, not a second legend: a legend
@@ -182,20 +206,37 @@ def resolution_figure(poster: bool = False) -> None:
             "Both panels share one AUROC axis, so interval widths are "
             "directly comparable; the two datasets differ, so the scores "
             "themselves are not.",
-            ha="center", fontsize=8, color=TEXT_SECONDARY,
+            ha="center", fontsize=8 * FS, color=TEXT_SECONDARY,
         )
-    fig.subplots_adjust(bottom=0.30 if poster else 0.26,
-                        top=0.90 if poster else 0.82, wspace=0.08)
+    if poster and FS > 1.2:
+        # Wider gutter so the left panel's "±0.086" cannot reach the right
+        # panel's y axis, and room on the left for the family names at
+        # poster type.
+        fig.subplots_adjust(bottom=0.26, top=0.88, left=0.17, right=0.985,
+                            wspace=0.16)
+    else:
+        fig.subplots_adjust(bottom=0.30 if poster else 0.26,
+                            top=0.90 if poster else 0.82, wspace=0.08)
 
-    path = (f"{RESULTS_DIR}/poster_scaling_resolution.png" if poster
-            else f"{RESULTS_DIR}/scaling_resolution.png")
+    path = _out("poster_scaling_resolution.png" if poster
+                else "scaling_resolution.png")
     fig.savefig(path, dpi=220, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     print(f"wrote {path}")
 
 
-def abstention_figure() -> None:
-    """Error rate against coverage, with the chance band drawn."""
+def abstention_figure(poster: bool = False) -> None:
+    """Error rate against coverage, with the chance band drawn.
+
+    ``poster`` drops the two-line footnote, for the same reason
+    ``resolution_figure`` does: the surrounding panel carries it. Here it is
+    not only duplication. The footnote is one very long line, and
+    ``bbox_inches="tight"`` sizes the exported canvas around the widest
+    element, so at poster type scale the caption alone stretched the image
+    from 2.6:1 to 3.8:1 -- which, at a fixed placed width, shrank every label
+    in the figure back below legibility. The caption was making the figure
+    unreadable in order to explain it.
+    """
     curves = pd.read_csv(f"{RESULTS_DIR}/scaling_curves.csv")
     signals = pd.read_csv(f"{RESULTS_DIR}/scaling_signals.csv")
 
@@ -210,7 +251,14 @@ def abstention_figure() -> None:
         print("no curve rows for the chosen ensemble; skipping abstention figure")
         return
 
-    fig, axes = plt.subplots(1, 2, figsize=(11, 3.6))
+    # As in resolution_figure: the canvas grows with the type, or the two
+    # panel titles and the two x-axis labels collide across the gutter.
+    figsize = (11, 3.6)
+    if poster and FS > 1.2:
+        figsize = (11 + 4.0 * (FS - 1.0), 3.6 + 2.2 * (FS - 1.0))
+    fig, axes = plt.subplots(1, 2, figsize=figsize,
+                             layout="constrained" if poster and FS > 1.2
+                             else None)
 
     # ---- left: risk against coverage ----------------------------------
     ax = axes[0]
@@ -222,7 +270,7 @@ def abstention_figure() -> None:
     # not described, so "better than chance" is checkable by eye.
     ax.axhline(base_risk, color=GRID, linewidth=1.0, linestyle="--", zorder=1)
     ax.annotate("abstain at random (no improvement)", (0.03, base_risk),
-                textcoords="offset points", xytext=(0, 5), fontsize=7.5,
+                textcoords="offset points", xytext=(0, 5 * FS), fontsize=7.5 * FS,
                 color=TEXT_SECONDARY)
 
     # Direct labels at the low-coverage end, where the curves are furthest
@@ -241,17 +289,24 @@ def abstention_figure() -> None:
         ax.plot(s.coverage, s.risk, color=color, linewidth=2.0, zorder=3)
         head = s.iloc[0]
         ax.annotate(SIGNAL_LABELS[sig], (head.coverage, head.risk),
-                    textcoords="offset points", xytext=(6, label_dy[sig]),
-                    ha="left", va="center", fontsize=8.5, color=color,
+                    textcoords="offset points", xytext=(6 * FS, label_dy[sig] * FS),
+                    ha="left", va="center", fontsize=8.5 * FS, color=color,
                     )
 
     ax.set_xlabel("coverage (fraction of molecules the model answers on)",
-                  fontsize=8, color=TEXT_SECONDARY)
-    ax.set_ylabel("error rate among answered   (lower is better ↓)",
-                  fontsize=8, color=TEXT_SECONDARY)
+                  fontsize=8 * FS, color=TEXT_SECONDARY)
+    ax.set_ylabel("error rate among answered   (lower is better ↓)"
+                  if not poster else "error rate among answered  ↓",
+                  fontsize=8 * FS, color=TEXT_SECONDARY)
+    # The full title runs back far enough at poster type to touch the rotated
+    # y-label, which constrained_layout will not resolve because the two
+    # belong to different artists.
     ax.set_title(f"Abstention works: {FAMILY_LABELS[ensemble]}, "
-                 f"n = {int(signals['n_test'].iloc[0]):,}",
-                 fontsize=10, color=TEXT_PRIMARY, pad=8)
+                 f"n = {int(signals['n_test'].iloc[0]):,}"
+                 if not poster
+                 else f"Abstention works  (n = "
+                      f"{int(signals['n_test'].iloc[0]):,})",
+                 fontsize=10 * FS, color=TEXT_PRIMARY, pad=8)
     ax.set_xlim(-0.02, 1.15)
     ax.grid(alpha=0.25, linewidth=0.6)
     _spines(ax, left=True)
@@ -267,52 +322,94 @@ def abstention_figure() -> None:
         # 4px rounded data-end anchored to the baseline at 0 (the oracle).
         ax.barh(i, r["naurc"], height=0.55, color=color, zorder=3)
         ax.annotate(f"{r['naurc']:.3f}", (r["naurc"], i),
-                    textcoords="offset points", xytext=(5, 0), va="center",
-                    fontsize=8, color=TEXT_PRIMARY)
+                    textcoords="offset points", xytext=(5 * FS, 0), va="center",
+                    fontsize=8 * FS, color=TEXT_PRIMARY)
 
     ax.axvline(bar, color="#d14343", linewidth=1.4, zorder=4)
     # Anchored inside the axes, below the top bar. Anchoring it to len(s) put
     # it above the last row and bbox_inches="tight" clipped it away.
     ax.annotate(f"chance\nbar {bar:.2f}", (bar, len(s) - 1.0),
-                textcoords="offset points", xytext=(-6, 0), ha="right",
-                va="center", fontsize=8, color="#d14343", linespacing=1.25)
+                textcoords="offset points", xytext=(-6 * FS, 0), ha="right",
+                va="center", fontsize=8 * FS, color="#d14343", linespacing=1.25)
     ax.axvline(0.0, color=GRID, linewidth=1.0)
 
     ax.set_yticks(range(len(s)))
     ax.set_yticklabels(
         [SIGNAL_LABELS.get(v, v.replace("_", " ")) for v in s["signal"]],
-        fontsize=8.5, color=TEXT_PRIMARY,
+        fontsize=8.5 * FS, color=TEXT_PRIMARY,
     )
     ax.set_xlabel("normalised AURC   (0 = oracle, 1 = chance;  lower is better ←)",
-                  fontsize=8, color=TEXT_SECONDARY)
+                  fontsize=8 * FS, color=TEXT_SECONDARY)
     ax.set_title("Every signal now resolvably beats chance",
-                 fontsize=10, color=TEXT_PRIMARY, pad=8)
+                 fontsize=10 * FS, color=TEXT_PRIMARY, pad=8)
     ax.set_xlim(0, max(1.05, float(s["naurc"].max()) * 1.18))
     ax.grid(axis="x", alpha=0.25, linewidth=0.6)
     _spines(ax)
 
-    fig.text(
-        0.5, -0.1,
-        "Risk is the 0/1 error rate, not Brier: Brier risk is a function of the "
-        "predicted probability and so is the confidence signal, which would hand "
-        "confidence part of its own answer.\nThe chance bar is the 5th percentile "
-        "of 1,000 random orderings — on the 124-molecule benchmark that bar sat "
-        "anywhere from 0.70 to 1.30, which is why this comparison needed a larger "
-        "test set.",
-        ha="center", fontsize=7.5, color=TEXT_SECONDARY,
-    )
+    if not poster:
+        fig.text(
+            0.5, -0.1,
+            "Risk is the 0/1 error rate, not Brier: Brier risk is a function of the "
+            "predicted probability and so is the confidence signal, which would hand "
+            "confidence part of its own answer.\nThe chance bar is the 5th percentile "
+            "of 1,000 random orderings — on the 124-molecule benchmark that bar sat "
+            "anywhere from 0.70 to 1.30, which is why this comparison needed a larger "
+            "test set.",
+            ha="center", fontsize=7.5 * FS, color=TEXT_SECONDARY,
+        )
 
-    path = f"{RESULTS_DIR}/scaling_abstention.png"
+    path = _out("poster_abstention_signals.png" if poster
+                else "scaling_abstention.png")
     fig.savefig(path, dpi=220, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     print(f"wrote {path}")
 
 
 def main() -> None:
-    resolution_figure()
-    resolution_figure(poster=True)
-    abstention_figure()
-    auroc_trap_figure()
+    global FS, SUFFIX
+
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--font-scale", type=float, default=1.0,
+        help="multiply every font size by this. 1.0 reproduces the committed "
+             "figures; the A1 poster uses ~2 so labels survive printing",
+    )
+    ap.add_argument(
+        "--suffix", default="",
+        help="appended to every output filename before the extension, so a "
+             "rescaled run cannot overwrite the figures FINDINGS.md cites",
+    )
+    ap.add_argument(
+        "--only", nargs="*", default=None,
+        choices=["resolution", "poster-resolution", "abstention",
+                 "poster-abstention", "trap"],
+        help="render a subset; default renders all four",
+    )
+    args = ap.parse_args()
+
+    if args.font_scale != 1.0 and not args.suffix:
+        raise SystemExit(
+            "--font-scale without --suffix would overwrite the figures "
+            "FINDINGS.md and the report cite with rescaled copies. Pass a "
+            "suffix such as --suffix _a1."
+        )
+    FS = args.font_scale
+    SUFFIX = args.suffix
+
+    wanted = args.only or ["resolution", "poster-resolution", "abstention",
+                           "trap"]
+    if "resolution" in wanted:
+        resolution_figure()
+    if "poster-resolution" in wanted:
+        resolution_figure(poster=True)
+    if "abstention" in wanted:
+        abstention_figure()
+    if "poster-abstention" in wanted:
+        abstention_figure(poster=True)
+    if "trap" in wanted:
+        auroc_trap_figure()
 
 
 
@@ -377,13 +474,13 @@ def auroc_trap_figure() -> None:
         anchor = _nearest(d, "coverage", 0.62)
         ax.annotate(TRAP_LABELS[key], (anchor.coverage, anchor.metric_value),
                     textcoords="offset points",
-                    xytext=(0, 11 if key == "herg_karim" else -13),
-                    ha="center", va="center", fontsize=8.5,
+                    xytext=(0, (11 if key == "herg_karim" else -13) * FS),
+                    ha="center", va="center", fontsize=8.5 * FS,
                     color=TRAP_COLORS[key])
     ax.set_title("Selective AUROC: rises, or collapses",
-                 fontsize=10, color=TEXT_PRIMARY, pad=8)
-    ax.set_xlabel("coverage", fontsize=8, color=TEXT_SECONDARY)
-    ax.set_ylabel("AUROC on the retained molecules", fontsize=8,
+                 fontsize=10 * FS, color=TEXT_PRIMARY, pad=8)
+    ax.set_xlabel("coverage", fontsize=8 * FS, color=TEXT_SECONDARY)
+    ax.set_ylabel("AUROC on the retained molecules", fontsize=8 * FS,
                   color=TEXT_SECONDARY)
     ax.set_xlim(-0.02, 1.02)
     ax.grid(alpha=0.25, linewidth=0.6)
@@ -397,17 +494,17 @@ def auroc_trap_figure() -> None:
         anchor = _nearest(df, "coverage", 0.62)
         ax.annotate(TRAP_LABELS[key], (anchor.coverage, anchor.positive_rate),
                     textcoords="offset points",
-                    xytext=(0, 11 if key == "herg" else -13),
-                    ha="center", va="center", fontsize=8.5,
+                    xytext=(0, (11 if key == "herg" else -13) * FS),
+                    ha="center", va="center", fontsize=8.5 * FS,
                     color=TRAP_COLORS[key])
     # A balanced retained set is what AUROC needs to stay meaningful.
     ax.axhline(0.5, color=GRID, linewidth=1.0, linestyle="--", zorder=1)
     ax.annotate("balanced", (0.98, 0.5), textcoords="offset points",
-                xytext=(0, 5), ha="right", fontsize=7.5, color=TEXT_SECONDARY)
+                xytext=(0, 5 * FS), ha="right", fontsize=7.5 * FS, color=TEXT_SECONDARY)
     ax.set_title("Why: what abstention leaves behind",
-                 fontsize=10, color=TEXT_PRIMARY, pad=8)
-    ax.set_xlabel("coverage", fontsize=8, color=TEXT_SECONDARY)
-    ax.set_ylabel("positive rate of the retained set", fontsize=8,
+                 fontsize=10 * FS, color=TEXT_PRIMARY, pad=8)
+    ax.set_xlabel("coverage", fontsize=8 * FS, color=TEXT_SECONDARY)
+    ax.set_ylabel("positive rate of the retained set", fontsize=8 * FS,
                   color=TEXT_SECONDARY)
     ax.set_xlim(-0.02, 1.02)
     ax.set_ylim(0.3, 1.05)
@@ -422,11 +519,11 @@ def auroc_trap_figure() -> None:
         "below 34% coverage;\nherg_karim is 43% positive on 2,654, keeps its "
         "balance, and AUROC rises. The trap is a property of the test set, not "
         "of abstention.",
-        ha="center", fontsize=7.5, color=TEXT_SECONDARY,
+        ha="center", fontsize=7.5 * FS, color=TEXT_SECONDARY,
     )
     fig.subplots_adjust(bottom=0.2, wspace=0.28)
 
-    path = f"{RESULTS_DIR}/scaling_auroc_trap.png"
+    path = _out("scaling_auroc_trap.png")
     fig.savefig(path, dpi=220, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     print(f"wrote {path}")

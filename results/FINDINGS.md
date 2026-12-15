@@ -994,8 +994,15 @@ a second reason not to pool them, and a caveat on reading the benchmark and
 | | benchmark hERG | herg_karim |
 |---|---|---|
 | test molecules | 124 | **2,654** (21.4×) |
-| best ensemble 95% CI width | 0.181 | **0.0280** (6.5× narrower) |
+| best ensemble 95% CI width | 0.1725 | **0.0280** (6.2× narrower) |
 | min. detectable gap | — | 0.0287 |
+
+Both CI entries are the *best ensemble's* interval on their own dataset, so
+the ratio compares like with like. An earlier version of this row paired
+benchmark hERG's **single-model** interval (0.181, finding 2) against
+herg_karim's ensemble interval and reported 6.5×; that overstated the
+narrowing, and `compare_scaling.py` now reads both numbers from
+`family_scores.csv` and `scaling_scores.csv` rather than hard-coding either.
 
 ### Two findings, in opposite directions
 
