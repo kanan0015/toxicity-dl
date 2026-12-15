@@ -741,8 +741,6 @@ def _conclusion_blocks(n):
     return left, right
 
 
-QR_W = 0.85
-
 REFERENCES = [
     ("Data & software.", {"bold": True}),
     ("  All datasets, splits and the ADMET benchmark group: Therapeutics "
@@ -762,8 +760,8 @@ def _conclusion(slide, x, y, w, n) -> float:
     h = limit - y                      # finish level with the left column
     head_h = 0.32 + 0.62 + 0.06
     refs_h = estimate_height([{"runs": REFERENCES, "size": 12,
-                               "space_after": 0}], w - 1.70) * FIT_MARGIN
-    band_h = max(refs_h, QR_W)
+                               "space_after": 0}], w) * FIT_MARGIN
+    band_h = refs_h
     budget = h - head_h - 0.18 - band_h - 0.30
 
     # Fit the two sub-columns to the space the results card leaves, rather
@@ -801,18 +799,9 @@ def _conclusion(slide, x, y, w, n) -> float:
                  color=b.get("color", INK), space_after=b.get("space_after", 7),
                  bullet=b.get("bullet", False), line=b.get("line", 0.95))
 
-    # ---- the band along the foot: sources, and where to find the rest ----
+    # ---- the band along the foot: the sources behind the numbers ----
     band_y = y + h - band_h - 0.30
-    qr = f"{RESULTS_DIR}/poster_qr.png"
-    qr_w = QR_W
-    if os.path.exists(qr):
-        slide.shapes.add_picture(qr, Inches(x + w - qr_w),
-                                 Inches(band_y - 0.06), width=Inches(qr_w))
-        _, tf = textbox(slide, x + w - qr_w - 1.9, band_y + 0.10, 1.80, 0.9)
-        para(tf, "Code, data and the\nfull write-up", size=14, color=MUTED,
-             align=PP_ALIGN.RIGHT, space_after=0, line=1.08, first=True)
-
-    _, tf = textbox(slide, x, band_y, w - 1.70 - qr_w, band_h)
+    _, tf = textbox(slide, x, band_y, w, band_h)
     para(tf, REFERENCES, size=12, color=MUTED, space_after=0, line=1.04,
          first=True)
     return y + h
