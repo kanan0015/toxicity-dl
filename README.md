@@ -22,6 +22,8 @@ us whether to trust it?
 
 | If you want | Read |
 |-------------|------|
+| To learn the whole project from scratch | [`docs/STUDY_GUIDE.md`](docs/STUDY_GUIDE.md) — theory, then every step, then every file |
+| Answers to the questions people ask | [`docs/POSTER_QA.md`](docs/POSTER_QA.md) |
 | The short version of what we found | [`results/FINDINGS.md`](results/FINDINGS.md) |
 | The written-up version | [`report/intermediate_report.pdf`](report/intermediate_report.pdf) |
 | The main experiment | [`scripts/run_uncertainty.py`](scripts/run_uncertainty.py) — trains nothing, runs in a minute |
@@ -211,7 +213,7 @@ python scripts/compare_highpower.py      # -> does finding 29 replicate?
 python scripts/uncertainty_scaling.py    # -> abstention at 2,654 molecules (~25 min)
 python scripts/fit_temperature.py        # -> a real calibration, not a sweep
 python scripts/figure_scaling.py         # -> the three scaling figures
-python scripts/verify_findings.py        # -> 58 checks; exits 1 on any drift
+python scripts/verify_findings.py        # -> 84 checks; exits 1 on any drift
 
 python scripts/build_report.py     # -> report/intermediate_report.pdf
 ```
