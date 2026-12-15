@@ -174,6 +174,8 @@ def load_numbers() -> dict:
               & (sig.risk_variant == "error01")
               & (sig.signal == "confidence_ensemble")].iloc[0]
 
+    k_cross = ens[ens.model_a == "all-families"]
+
     gnn = pair("morgan+xgboost", "gnn")
     chem = pair("morgan+xgboost", "chemberta")
     n = {
@@ -200,8 +202,15 @@ def load_numbers() -> dict:
         "cyp_chem": int((arch[arch.model_b == "chemberta"].survives
                          & (arch[arch.model_b == "chemberta"]["diff"] > 0)).sum()),
         "cyp_chem_n": int(len(arch[arch.model_b == "chemberta"])),
-        "cross_wins": int((cross.survives & (cross["diff"] > 0)).sum()),
-        "cross_n": int(len(cross)),
+        # Pooling contrasts across BOTH experiments: herg_karim's three plus
+        # the CYP tasks' nine. Quoting the CYP count beside herg_karim's
+        # AUROC, as an earlier draft did, mixes two experiments in one
+        # sentence.
+        "cross_wins": int((cross.survives & (cross["diff"] > 0)).sum()
+                          + (k_cross.survives & (k_cross["diff"] > 0)).sum()),
+        "cross_n": int(len(cross) + len(k_cross)),
+        "cross_cyp_wins": int((cross.survives & (cross["diff"] > 0)).sum()),
+        "cross_cyp_n": int(len(cross)),
         "ens_all": float(cal.loc["all-families-scaling", "auroc"]),
         "ens_best": float(sc["ensemble"].max()),
     }
@@ -212,7 +221,8 @@ def load_numbers() -> dict:
     assert n["n_bench"] == 124, n["n_bench"]
     assert abs(n["chem_p"] - 0.0006) < 1e-9, n["chem_p"]
     assert n["cyp_ties"] == 3 and n["cyp_chem"] == 5, n
-    assert n["cross_wins"] == 7, n["cross_wins"]
+    assert n["cross_cyp_wins"] == 7, n["cross_cyp_wins"]
+    assert n["cross_wins"] == 10 and n["cross_n"] == 12, n
     return n
 
 
@@ -403,8 +413,9 @@ def _results(slide, x, y, w, n) -> None:
     _, tf = textbox(slide, x, yy2, w, 2.4)
     para(tf, [
         (f"Declining the least confident half of the molecules cuts the error "
-         f"rate {n['err_full']:.3f} → {n['err_half']:.3f} and *raises* "
-         f"AUROC {n['auroc_full']:.3f} → {n['auroc_half']:.3f}, using "
+         f"rate {n['err_full']:.3f} → {n['err_half']:.3f} and ", {}),
+        ("raises", {"bold": True}),
+        (f" AUROC {n['auroc_full']:.3f} → {n['auroc_half']:.3f}, using "
          f"nothing but the model's own probability — no extra training. ",
          {}),
         ("Plain confidence beats ensemble disagreement in 8 of 8 panels",
@@ -454,10 +465,10 @@ def _conclusion(slide, x, y, w, n) -> None:
              "is worse on four endpoints.",
          size=19, bullet=True, space_after=6)
     para(tf, [("Pool the families rather than picking one", {"bold": True}),
-              (f"  — the 15-member ensemble reaches "
+              (f"  — on herg_karim the 15-member ensemble reaches "
                f"{n['ens_all']:.4f} against the best single family's "
-               f"{n['ens_best']:.4f}, winning {n['cross_wins']} of "
-               f"{n['cross_n']} contrasts.", {})],
+               f"{n['ens_best']:.4f}, and across all four endpoints it wins "
+               f"{n['cross_wins']} of {n['cross_n']} contrasts.", {})],
          size=19, bullet=True, space_after=6)
     para(tf, "Spend the effort on knowing when to abstain, not on the "
              "architecture.",
