@@ -261,16 +261,24 @@ ordering of 96 DILI molecules lands anywhere between roughly 0.7 and 1.3. So a
 point estimate of 0.9 is not evidence of anything. The chance bar — the 5th
 percentile of 1000 random signals — is:
 
-| task | n_test | chance bar |
+| task | n_test | chance bar (range over ensembles × risk variants) |
 |------|--------|-----------|
-| DILI | 96 | 0.75 |
-| hERG | 124 | 0.74 |
-| LD50 | 1466 | 0.93 |
-| Ames | 1453 | 0.93 |
+| DILI | 96 | 0.668 – 0.777 |
+| hERG | 124 | 0.707 – 0.761 |
+| LD50 | 1466 | 0.930 – 0.933 |
+| Ames | 1453 | 0.909 – 0.937 |
 
-Against that bar, **distance-to-train fails on hERG at every ensemble** (0.76 –
-0.90 against a bar of 0.74) and 21 of 75 signal scores overall cannot be
-distinguished from noise. Without this the write-up would have claimed
+The bar is a range, not a number: it is recomputed per panel from that
+panel's own risk vector, and on the two small tasks it moves by about 0.1
+depending on which ensemble and risk variant it is measured against. Quoting
+one value per task, as an earlier version of this table did, hides exactly
+the variability the finding is about.
+
+Against that bar, **distance-to-train fails on hERG for 9 of its 12
+ensemble × risk-variant panels** — scores run 0.614 to 0.908 against bars of
+0.707 to 0.761, and the three that clear it are the GNN on both variants and
+ChemBERTa on `error01`. Across the project, **39 of 232 signal scores cannot
+be distinguished from noise**. Without this the write-up would have claimed
 information where there was none — the same mistake this project spent its
 first half documenting in other people's leaderboards, now caught in its own
 new metric.

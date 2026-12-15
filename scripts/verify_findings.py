@@ -158,6 +158,20 @@ def main() -> None:
     c.check("max |nAURC change| under scaling",
             inv["abs_change"].max(), 0.0, tol=1e-12)
 
+    # ---- finding 13: the chance bar and what fails against it --------------
+    # Added after the poster audit found "21 of 75 signal scores" in this
+    # finding, a denominator no subset of uncertainty_signals.csv has.
+    print("\nfinding 13 -- signals that cannot be told from noise")
+    usig = pd.read_csv(f"{RESULTS_DIR}/uncertainty_signals.csv")
+    real = usig[usig.signal != "_oracle"]
+    c.check("signal scores tested", float(len(real)), 232.0, tol=0.5)
+    c.check("  of those, indistinguishable from noise",
+            float((~real.beats_chance).sum()), 39.0, tol=0.5)
+    dte = real[(real.task == "herg") & (real.signal == "distance_to_train")]
+    c.check("distance-to-train hERG panels", float(len(dte)), 12.0, tol=0.5)
+    c.check("  of those, failing the chance bar",
+            float((~dte.beats_chance).sum()), 9.0, tol=0.5)
+
     # ---- finding 24: the number that was stale -----------------------------
     print("\nfinding 24 -- multiple-testing survivors")
     mt = pd.read_csv(f"{RESULTS_DIR}/multiple_testing.csv")

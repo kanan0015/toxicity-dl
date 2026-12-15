@@ -56,8 +56,14 @@ WHITE = RGBColor(0xFF, 0xFF, 0xFF)
 CARD = RGBColor(0xF2, 0xF7, 0xFA)
 CARD_WARM = RGBColor(0xFD, 0xF6, 0xE8)
 
-FONT = "Calibri"
-MONO = "Consolas"
+# Arial, not Calibri. LibreOffice has no Calibri and substitutes Noto Sans,
+# which is wider -- so a preview rendered here showed text overflowing its
+# card that would have fitted in real PowerPoint, and could equally have
+# hidden an overflow that was real. Arial is metric-compatible with
+# Liberation Sans, which IS installed, so what the preview shows is what
+# prints. Arial and Courier New both ship with Office.
+FONT = "Arial"
+MONO = "Courier New"
 
 
 # ---- small helpers --------------------------------------------------------
@@ -119,6 +125,117 @@ def para(tf, runs, *, size=22, bold=False, color=INK, space_after=8,
     else:
         _no_bullet(p)
     return p
+
+
+# Measured with the real font rather than an assumed average character width.
+# A guessed 0.50 em undercounted the wrapped lines badly enough that the
+# Methods card rendered a word outside its own background.
+_FONT_FILES = {
+    False: "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    True: "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+}
+_FONT_CACHE: dict = {}
+
+
+def _font(bold: bool, px: int):
+    from PIL import ImageFont
+
+    key = (bold, px)
+    if key not in _FONT_CACHE:
+        _FONT_CACHE[key] = ImageFont.truetype(_FONT_FILES[bold], px)
+    return _FONT_CACHE[key]
+
+
+def _wrapped_lines(runs, size, avail_in) -> int:
+    """How many lines these runs occupy in ``avail_in`` inches.
+
+    Greedy word wrap against real glyph advances, with each run measured in
+    its own weight -- bold Arial is about 4% wider than regular, which is
+    enough to add a line to a paragraph that starts with a bold lead-in.
+    """
+    from PIL import ImageFont  # noqa: F401  (import cost paid in _font)
+
+    px = 64  # measure at a large size, then scale; avoids hinting rounding
+    avail_px = avail_in * 72 / size * px
+    if isinstance(runs, str):
+        runs = [(runs, {})]
+
+    words = []  # (text_with_trailing_space, bold)
+    for text, over in runs:
+        bold = bool(over.get("bold", False))
+        for w in text.split(" "):
+            if w:
+                words.append((w, bold))
+
+    lines, cur = 1, 0.0
+    space = _font(False, px).getlength(" ")
+    for i, (w, bold) in enumerate(words):
+        wl = _font(bold, px).getlength(w)
+        add = wl if cur == 0 else space + wl
+        if cur + add > avail_px and cur > 0:
+            lines += 1
+            cur = wl
+        else:
+            cur += add
+    return lines
+
+
+def estimate_height(blocks, width) -> float:
+    """Rendered height, in inches, of the paragraphs ``blocks`` would make.
+
+    Cards used to carry hand-tuned heights, which is how the left column ended
+    up with two inches of dead space under the Introduction: the text changed
+    and the number next to it did not. Measuring instead means a card is
+    always as tall as what is inside it.
+    """
+    total = 0.0
+    for b in blocks:
+        size = b.get("size", 21)
+        indent = 0.26 if b.get("bullet") else 0.0
+        avail = max(width - indent, 0.5)
+        lines = _wrapped_lines(b["runs"], size, avail)
+        # A line box is the font's ascent + descent, not its point size:
+        # for Arial that is 1.125 em. Treating it as 1.0 em under-measured
+        # every paragraph by 12%, which is what pushed the trap paragraph
+        # and the last pitfall bullet outside their own cards.
+        total += lines * size * b.get("line", 0.95) * _line_box() / 72
+        total += b.get("space_after", 8) / 72
+    return total
+
+
+def _line_box() -> float:
+    """Height of one single-spaced line, as a multiple of the point size."""
+    px = 64
+    ascent, descent = _font(False, px).getmetrics()
+    return (ascent + descent) / px
+
+
+# The measured height is a close lower bound, not an exact answer: the
+# renderer's own rounding of line boxes and bullet indents costs a little
+# more. 3% keeps the last line clear of the card edge without reintroducing
+# hand-tuned numbers.
+FIT_MARGIN = 1.03
+
+
+def section(slide, x, y, w, title, blocks, *, fill=CARD, pad=0.32,
+            title_size=30, title_color=TEAL, extra=0.0):
+    """Draw one titled card sized to its own contents. Returns its bottom."""
+    body_h = estimate_height(blocks, w) * FIT_MARGIN + extra
+    head_h = title_size / 72 * 1.25
+    h = pad + head_h + 0.10 + body_h + pad
+    card(slide, x - 0.22, y, w + 0.44, h, fill=fill)
+
+    _, tf = textbox(slide, x, y + pad, w, head_h)
+    para(tf, title, size=title_size, bold=True, color=title_color,
+         space_after=0, first=True)
+
+    _, tf = textbox(slide, x, y + pad + head_h + 0.10, w, body_h)
+    for i, b in enumerate(blocks):
+        para(tf, b["runs"], size=b.get("size", 21), bold=b.get("bold", False),
+             color=b.get("color", INK), space_after=b.get("space_after", 8),
+             bullet=b.get("bullet", False), line=b.get("line", 0.95),
+             first=(i == 0))
+    return y + h
 
 
 def card(slide, x, y, w, h, fill=CARD):
@@ -275,91 +392,154 @@ def build(template: str, out: str) -> None:
     y += 0.80
 
     top = y
-    _introduction(slide, COL_L_X, top, COL_L_W, n)
-    _results(slide, COL_R_X, top, COL_R_W, n)
+    # The right column's height is set by its two figures, so it is laid out
+    # first and the left column is then spread to finish level with it.
+    bottom = _results(slide, COL_R_X, top, COL_R_W, n)
+    _left_column(slide, COL_L_X, top, COL_L_W, n, bottom)
     prs.save(out)
     print(f"wrote {out}")
     return n
 
 
-def _introduction(slide, x, y, w, n) -> None:
-    """Left column: Introduction, Dataset/Environment, Methods."""
-    # --- Introduction ---
-    h = 6.05
-    card(slide, x - 0.22, y - 0.20, w + 0.44, h)
-    yy = heading(slide, x, y, w, "Introduction")
-    _, tf = textbox(slide, x, yy + 0.06, w, h - 1.0)
-    para(tf, "Early toxicity screening decides which drug candidates are "
-             "dropped. Published ADMET leaderboards put graph networks, "
-             "chemical transformers and plain fingerprints within a few "
-             "points of each other, and the field reads that as a ranking.",
-         size=20, space_after=10, first=True)
-    para(tf, "We asked two questions a leaderboard cannot answer:", size=20,
-         space_after=8)
-    para(tf, [("Is any architecture really better", {"bold": True}),
-              (" — or is the test set too small to tell?", {})],
-         size=20, bullet=True, space_after=7)
-    para(tf, [("When the model is wrong, does it know?", {"bold": True}),
-              (" A model that can decline a molecule may be worth more "
-               "than a point of AUROC.", {})],
-         size=20, bullet=True, space_after=0)
-    y += h + 0.42
+def _left_column(slide, x, y, w, n, bottom) -> None:
+    """Introduction, Dataset/Environment, Methods, and the pitfalls box.
 
-    # --- Dataset / Environment ---
-    h = 8.15
-    card(slide, x - 0.22, y - 0.20, w + 0.44, h)
-    yy = heading(slide, x, y, w, "Dataset / Environment")
-    _, tf = textbox(slide, x, yy + 0.06, w, h - 1.0)
-    para(tf, [("TDC ADMET benchmark group", {"bold": True}),
-              ("  — hERG (124 test molecules), Ames (1,453), "
-               "DILI (96), LD50 (1,466).", {})],
-         size=20, bullet=True, space_after=8, first=True)
-    para(tf, [("Three more from the same group", {"bold": True}),
-              ("  — CYP2D6, CYP3A4, CYP2C9, at 2,413–2,620 test "
-               "molecules. Standard tasks, left unused by a plan that had "
-               "picked the two smallest.", {})],
-         size=20, bullet=True, space_after=8)
-    para(tf, [("herg_karim", {"bold": True, "font": MONO}),
-              ("  — 13,268 molecules on the same endpoint as hERG, split "
-               "to a fixed 2,654-molecule scaffold test set. This is what "
-               "makes the measurement possible.", {})],
-         size=20, bullet=True, space_after=8)
-    para(tf, "RDKit standardisation, Bemis–Murcko scaffold splits, five "
-             "seeds per model, one fixed test set per task.",
-         size=20, bullet=True, space_after=10)
-    _, tf2 = textbox(slide, x + 0.10, yy + 5.55, w - 0.20, 1.85)
-    para(tf2, [("The trap.", {"bold": True, "color": GOLD}),
-               ("  92 of the 124 benchmark hERG test molecules sit inside "
-                "herg_karim, 75 of them in its training pool. Training there "
-                "and scoring on the benchmark would leak 60% of the test set. "
-                "The two are separate experiments and never pooled.", {})],
-          size=19, color=MUTED, space_after=0, line=0.98, first=True)
-    y += h + 0.42
+    Cards are sized to their contents, then whatever vertical space is left
+    over is split evenly between them. Hand-set heights are what left two
+    inches of white under the Introduction in the first draft.
+    """
+    sections = [
+        ("Introduction", _intro_blocks(n), CARD, TEAL),
+        ("Dataset / Environment", _data_blocks(n), CARD, TEAL),
+        ("Methods", _method_blocks(n), CARD, TEAL),
+        ("What nearly went wrong", _pitfall_blocks(n), CARD_WARM, SLATE),
+    ]
+    pad = 0.32
+    heights = [
+        pad + 30 / 72 * 1.25 + 0.10 + estimate_height(b, w) * FIT_MARGIN + pad
+        for _, b, _, _ in sections
+    ]
+    # The column may not run past the page's bottom margin. Finishing level
+    # with the right column is only a preference; fitting on the sheet is
+    # not, so the target is whichever of the two is lower.
+    limit = PAGE_H - MARGIN
+    target = max(bottom, limit)
+    slack = (target - y) - sum(heights)
+    n_gaps = max(len(sections) - 1, 1)
+    gap = min(max(slack / n_gaps, 0.30), 0.70)
 
-    # --- Methods ---
-    h = 7.55
-    card(slide, x - 0.22, y - 0.20, w + 0.44, h)
-    yy = heading(slide, x, y, w, "Methods")
-    _, tf = textbox(slide, x, yy + 0.06, w, h - 1.0)
-    para(tf, [("Three model families", {"bold": True}),
-              ("  — Morgan fingerprints + XGBoost; a message-passing "
-               "GNN; ChemBERTa-2, pretrained by MLM on 77M molecules.", {})],
-         size=20, bullet=True, space_after=8, first=True)
-    para(tf, "Identical splits, training loop, early stopping and matched "
-             "tuning budget (81 configurations, 8 random trials per family). "
-             "Five seeds, averaged into an ensemble.",
-         size=20, bullet=True, space_after=8)
-    para(tf, [("Uncertainty signals", {"bold": True}),
-              ("  — predicted confidence, ensemble disagreement "
-               "(variance and mutual information), the "
-               "aleatoric/epistemic split, and Tanimoto distance to the "
-               "training set.", {})],
-         size=20, bullet=True, space_after=8)
-    para(tf, [("Every claim is tested.", {"bold": True}),
-              ("  Paired bootstrap over test molecules (10,000 resamples), "
-               "then Holm–Bonferroni over the whole declared family — "
-               "not one test at a time.", {})],
-         size=20, bullet=True, space_after=0)
+    yy = y
+    for (title, blocks, fill, color) in sections:
+        yy = section(slide, x, yy, w, title, blocks, fill=fill,
+                     title_color=color) + gap
+    end = yy - gap
+    if end > limit:
+        raise SystemExit(
+            f"left column ends at {end:.2f}in, past the {limit:.2f}in bottom "
+            f"margin by {end - limit:.2f}in. Cut text or drop a font size -- "
+            f"do not let it print off the sheet."
+        )
+
+
+def _intro_blocks(n):
+    return [
+        {"runs": "Early toxicity screening decides which drug candidates are "
+                 "dropped. Published ADMET leaderboards put graph networks, "
+                 "chemical transformers and plain fingerprints within a few "
+                 "points of each other, and the field reads that as a rank "
+                 "order.", "space_after": 11},
+        {"runs": "We asked two questions a leaderboard cannot answer:",
+         "space_after": 9},
+        {"runs": [("Is any architecture really better", {"bold": True}),
+                  (" \u2014 or is the test set simply too small to tell "
+                   "them apart?", {})],
+         "bullet": True, "space_after": 8},
+        {"runs": [("When the model is wrong, does it know?", {"bold": True}),
+                  ("  A model that can decline a molecule may be worth more "
+                   "than a point of AUROC.", {})],
+         "bullet": True, "space_after": 0},
+    ]
+
+
+def _data_blocks(n):
+    return [
+        {"runs": [("TDC ADMET benchmark group", {"bold": True}),
+                  ("  \u2014 hERG (124 test molecules), Ames (1,453), "
+                   "DILI (96), LD50 (1,466).", {})],
+         "bullet": True, "space_after": 9},
+        {"runs": [("Three more from the same group", {"bold": True}),
+                  ("  \u2014 CYP2D6, CYP3A4 and CYP2C9, at 2,413\u20132,620 "
+                   "test molecules each. Standard tasks, left unused by a "
+                   "plan that picked the two smallest.", {})],
+         "bullet": True, "space_after": 9},
+        {"runs": [("herg_karim", {"bold": True, "font": MONO}),
+                  ("  \u2014 13,268 molecules on the same endpoint as hERG, "
+                   "split to a fixed 2,654-molecule scaffold test set. This "
+                   "is what makes the measurement possible.", {})],
+         "bullet": True, "space_after": 9},
+        {"runs": "RDKit standardisation, Bemis\u2013Murcko scaffold splits, "
+                 "five seeds per model, one fixed test set per task.",
+         "bullet": True, "space_after": 13},
+        {"runs": [("The trap.", {"bold": True, "color": GOLD}),
+                  ("  92 of the 124 benchmark hERG test molecules sit inside "
+                   "herg_karim, 75 of them in its training pool. Training "
+                   "there and scoring on the benchmark would leak 60% of the "
+                   "test set. The two are separate experiments and never "
+                   "pooled.", {})],
+         "size": 19, "color": MUTED, "line": 0.98, "space_after": 0},
+    ]
+
+
+def _method_blocks(n):
+    return [
+        {"runs": [("Three model families", {"bold": True}),
+                  ("  \u2014 Morgan fingerprints + XGBoost; a message-passing "
+                   "GNN; ChemBERTa-2, pretrained by MLM on 77M molecules.",
+                   {})],
+         "bullet": True, "space_after": 9},
+        {"runs": "Identical splits, loop and early stopping, on a matched "
+                 "tuning budget: 81 configurations, 8 random trials per "
+                 "family. Five seeds, averaged into an ensemble.",
+         "bullet": True, "space_after": 9},
+        {"runs": [("Uncertainty signals", {"bold": True}),
+                  ("  \u2014 predicted confidence, ensemble disagreement "
+                   "(variance and mutual information), the "
+                   "aleatoric/epistemic split, and Tanimoto distance to "
+                   "train.", {})],
+         "bullet": True, "space_after": 9},
+        {"runs": [("Every claim is tested.", {"bold": True}),
+                  ("  Paired bootstrap over test molecules (10,000 "
+                   "resamples), then Holm\u2013Bonferroni over the whole "
+                   "declared family \u2014 not one test at a time.", {})],
+         "bullet": True, "space_after": 0},
+    ]
+
+
+def _pitfall_blocks(n):
+    """Things that looked like results and were not. All of them survived to
+    the point of being believed, which is the reason they are on the poster:
+    the controls are the work, not an appendix to it."""
+    return [
+        {"runs": "On 96 molecules a pure-noise ordering scores 0.67 to 0.78 "
+                 "on a metric whose chance value is 1.0, so 0.9 there is "
+                 "not evidence of anything. Against a bar rebuilt per "
+                 "panel from 1,000 random orderings, 39 of 232 signal "
+                 "scores were noise.",
+         "size": 19, "bullet": True, "space_after": 8},
+        {"runs": "Multi-task learning looked like +0.021 AUROC on hERG in "
+                 "5 of 5 seeds. A control trained on identically filtered "
+                 "data took it to \u22120.017.",
+         "size": 19, "bullet": True, "space_after": 8},
+        {"runs": "Correcting 153 tests at once returned 0 survivors: the "
+                 "bootstrap could not report a p below 0.002 while Holm "
+                 "needed 0.0003. The resolution floor, not the effect, was "
+                 "binding.",
+         "size": 19, "bullet": True, "space_after": 8},
+        {"runs": "Comparing two ensembles\u2019 scores is not a paired test. "
+                 "Fixing the comparison made the improvement disappear.",
+         "size": 19, "bullet": True, "space_after": 0},
+    ]
+
 
 
 def _results(slide, x, y, w, n) -> None:
@@ -434,7 +614,7 @@ def _results(slide, x, y, w, n) -> None:
          size=19, color=MUTED, space_after=0, line=0.98)
 
     y2 = y + h + 0.42
-    _conclusion(slide, x, y2, w, n)
+    return _conclusion(slide, x, y2, w, n)
 
 
 def _stat_row(slide, x, y, w, items) -> None:
@@ -451,7 +631,7 @@ def _stat_row(slide, x, y, w, items) -> None:
         para(tf, note, size=16, color=MUTED, space_after=0)
 
 
-def _conclusion(slide, x, y, w, n) -> None:
+def _conclusion(slide, x, y, w, n) -> float:
     h = 5.30
     card(slide, x - 0.22, y - 0.20, w + 0.44, h, fill=CARD_WARM)
     yy = heading(slide, x, y, w, "Conclusion / Future Work", color=SLATE)
@@ -486,6 +666,7 @@ def _conclusion(slide, x, y, w, n) -> None:
     para(tf, "A test split that is representative as well as leak-free: ours "
              "is singleton scaffolds only, which makes it unusually hard.",
          size=19, bullet=True, space_after=0)
+    return y - 0.20 + h
 
 
 def main() -> None:
