@@ -58,6 +58,20 @@ SIGNAL_LABELS = {
     "epistemic_var": "Ensemble disagreement",
     "distance_to_train": "Distance to training set",
 }
+# The bar chart shows all six signals, including three the curve panel leaves
+# out. Spelling them out there matters more: "epistemic mi" and "aleatoric"
+# are the raw column names, and a reader cannot be expected to expand them --
+# nor to see that variance and mutual information are two measures of the
+# same thing. Every label is capitalised, so the grey/colour distinction
+# carries emphasis and nothing else.
+BAR_LABELS = {
+    "confidence_ensemble": "Confidence (ensemble)",
+    "confidence_single": "Confidence (single model)",
+    "aleatoric": "Aleatoric (data noise)",
+    "epistemic_var": "Disagreement (variance)",
+    "epistemic_mi": "Disagreement (mutual information)",
+    "distance_to_train": "Distance to training set",
+}
 
 TEXT_PRIMARY = "#191919"
 TEXT_SECONDARY = "#666666"
@@ -118,7 +132,15 @@ def resolution_figure(poster: bool = False) -> None:
     # must be measured against the same ruler, or the comparison is theatre.
     lo = min(p[1]["ens_ci_lo"].min() for p in panels)
     hi = max(p[1]["ens_ci_hi"].max() for p in panels)
-    pad = 0.04 * (hi - lo)
+    # 16%, not 4%: at 4% the widest interval's right end sat 0.009 from the
+    # frame and the two narrowest started flush against the left one, so all
+    # three read as clipped rather than as measured. The ticks are then
+    # placed to bracket the data, so no bar ends past the last one.
+    pad = 0.16 * (hi - lo)
+    x_lo, x_hi = lo - pad, hi + pad
+    ticks = np.arange(np.floor(x_lo * 20) / 20,
+                      np.ceil(x_hi * 20) / 20 + 1e-9, 0.05)
+    ticks = ticks[(ticks >= x_lo) & (ticks <= x_hi)]
 
     # At FS > 1 the canvas has to grow with the type or the layout breaks:
     # the two panel titles run into each other and the rightmost "±" label is
@@ -169,7 +191,8 @@ def resolution_figure(poster: bool = False) -> None:
             fontsize=8.5 * FS, color=TEXT_PRIMARY,
         )
         ax.set_ylim(-0.6, len(FAMILIES) - 0.3)
-        ax.set_xlim(lo - pad, hi + pad)
+        ax.set_xlim(x_lo, x_hi)
+        ax.set_xticks(ticks)
         ax.set_title(f"{title}   n = {n_test:,}", fontsize=10 * FS,
                      color=TEXT_PRIMARY, pad=8)
         ax.set_xlabel("AUROC   (higher is better →)", fontsize=8 * FS,
@@ -186,15 +209,41 @@ def resolution_figure(poster: bool = False) -> None:
     # Legend below the panels rather than above them. Above, it has to share a
     # band with the suptitle and both panel titles, and matplotlib will not
     # reflow them around each other -- the three collide at any figure width.
-    handles = [
-        plt.Line2D([], [], color=FAMILY_COLORS[f], marker="o", linewidth=2.0,
-                   markersize=6, markeredgecolor="white", markeredgewidth=1.0,
-                   label=FAMILY_LABELS[f])
-        for f in FAMILIES
-    ]
-    fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False,
-               bbox_to_anchor=(0.5, 0.12 if poster else 0.04), fontsize=9 * FS,
-               labelcolor=TEXT_PRIMARY, columnspacing=2.4, handletextpad=0.6)
+    if poster:
+        # On the poster the y axis already names all three families, so a
+        # legend repeating them explains nothing. What is genuinely
+        # unexplained there is why every row carries two marks -- which the
+        # report variant answers in a caption the poster drops. Spend the
+        # band on that instead.
+        key = [
+            plt.Line2D([], [], color=TEXT_SECONDARY, marker="o",
+                       linewidth=2.0, markersize=6,
+                       markerfacecolor=TEXT_SECONDARY,
+                       markeredgecolor="white", markeredgewidth=1.0,
+                       label="5-seed ensemble, bar = 95% bootstrap CI "
+                             "over test molecules"),
+            plt.Line2D([], [], color=TEXT_SECONDARY, marker="o",
+                       linewidth=1.0, alpha=0.55, markersize=4.5,
+                       markerfacecolor="white",
+                       markeredgecolor=TEXT_SECONDARY, markeredgewidth=1.4,
+                       label="single models, bar = mean \u00b1 SD across "
+                             "the 5 seeds"),
+        ]
+        fig.legend(handles=key, loc="upper center", ncol=2, frameon=False,
+                   bbox_to_anchor=(0.5, 0.13), fontsize=8.5 * FS,
+                   labelcolor=TEXT_SECONDARY, columnspacing=2.0,
+                   handletextpad=0.6)
+    else:
+        handles = [
+            plt.Line2D([], [], color=FAMILY_COLORS[f], marker="o",
+                       linewidth=2.0, markersize=6, markeredgecolor="white",
+                       markeredgewidth=1.0, label=FAMILY_LABELS[f])
+            for f in FAMILIES
+        ]
+        fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False,
+                   bbox_to_anchor=(0.5, 0.04), fontsize=9 * FS,
+                   labelcolor=TEXT_PRIMARY, columnspacing=2.4,
+                   handletextpad=0.6)
 
     # The encoding belongs in a caption, not a second legend: a legend
     # explaining thick-versus-thin would compete with the one carrying identity.
@@ -277,10 +326,19 @@ def abstention_figure(poster: bool = False) -> None:
     # apart, so identity never rests on colour alone. The vertical offsets are
     # explicit because confidence and disagreement converge to within 0.02 of
     # each other there and their labels would otherwise overlap.
+    # Confidence and disagreement start within 0.02 of each other, so these
+    # offsets have to do all the separating. At +10/-11 the two labels sat one
+    # directly above the other and both lay over the curves; pushed apart and
+    # further right, each one clears the other and the lines it names.
     label_dy = {
-        "distance_to_train": 9,
-        "epistemic_var": 10,
-        "confidence_ensemble": -11,
+        "distance_to_train": 10,
+        "epistemic_var": 22,
+        "confidence_ensemble": -13,
+    }
+    label_dx = {
+        "distance_to_train": 6,
+        "epistemic_var": 16,
+        "confidence_ensemble": 10,
     }
     for sig, color in SIGNAL_COLORS.items():
         s = sub[sub.signal == sig].sort_values("coverage")
@@ -289,7 +347,8 @@ def abstention_figure(poster: bool = False) -> None:
         ax.plot(s.coverage, s.risk, color=color, linewidth=2.0, zorder=3)
         head = s.iloc[0]
         ax.annotate(SIGNAL_LABELS[sig], (head.coverage, head.risk),
-                    textcoords="offset points", xytext=(6 * FS, label_dy[sig] * FS),
+                    textcoords="offset points",
+                    xytext=(label_dx[sig] * FS, label_dy[sig] * FS),
                     ha="left", va="center", fontsize=8.5 * FS, color=color,
                     )
 
@@ -328,21 +387,30 @@ def abstention_figure(poster: bool = False) -> None:
     ax.axvline(bar, color="#d14343", linewidth=1.4, zorder=4)
     # Anchored inside the axes, below the top bar. Anchoring it to len(s) put
     # it above the last row and bbox_inches="tight" clipped it away.
-    ax.annotate(f"chance\nbar {bar:.2f}", (bar, len(s) - 1.0),
-                textcoords="offset points", xytext=(-6 * FS, 0), ha="right",
-                va="center", fontsize=8 * FS, color="#d14343", linespacing=1.25)
+    # "chance bar 0.94" beside an axis reading "1 = chance" is a flat
+    # contradiction to anyone who has not read the caption. Say which one is
+    # measured and where it comes from.
+    ax.annotate(f"measured chance: {bar:.2f}   "
+                f"(5th pct of 1,000 random orderings)",
+                (bar, len(s) - 1 + 0.45),
+                textcoords="offset points", xytext=(0, 2 * FS), ha="right",
+                va="bottom", fontsize=7.5 * FS, color="#d14343")
     ax.axvline(0.0, color=GRID, linewidth=1.0)
 
     ax.set_yticks(range(len(s)))
     ax.set_yticklabels(
-        [SIGNAL_LABELS.get(v, v.replace("_", " ")) for v in s["signal"]],
+        [BAR_LABELS.get(v, SIGNAL_LABELS.get(v, v.replace("_", " ")))
+         for v in s["signal"]],
         fontsize=8.5 * FS, color=TEXT_PRIMARY,
     )
-    ax.set_xlabel("normalised AURC   (0 = oracle, 1 = chance;  lower is better ←)",
+    ax.set_xlabel("normalised AURC   (0 = perfect ordering;  lower is better ←)",
                   fontsize=8 * FS, color=TEXT_SECONDARY)
     ax.set_title("Every signal now resolvably beats chance",
                  fontsize=10 * FS, color=TEXT_PRIMARY, pad=8)
     ax.set_xlim(0, max(1.05, float(s["naurc"].max()) * 1.18))
+    # A clear band above the top bar for the chance-bar note. Anchored to the
+    # top row it sat straight on top of that bar’s own value label.
+    ax.set_ylim(-0.7, len(s) - 1 + 1.05)
     ax.grid(axis="x", alpha=0.25, linewidth=0.6)
     _spines(ax)
 

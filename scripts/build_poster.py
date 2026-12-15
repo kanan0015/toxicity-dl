@@ -130,10 +130,29 @@ def para(tf, runs, *, size=22, bold=False, color=INK, space_after=8,
 # Measured with the real font rather than an assumed average character width.
 # A guessed 0.50 em undercounted the wrapped lines badly enough that the
 # Methods card rendered a word outside its own background.
-_FONT_FILES = {
-    False: "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    True: "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-}
+def _font_files() -> dict:
+    """Arial if present, else metric-compatible Liberation Sans.
+
+    The measurement only has to match what PowerPoint will lay out, and the
+    poster asks for Arial -- so on a machine that has Arial, use it; the
+    Liberation fallback is for build hosts that do not.
+    """
+    candidates = [
+        ("C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"),
+        ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+        ("/Library/Fonts/Arial.ttf", "/Library/Fonts/Arial Bold.ttf"),
+    ]
+    for regular, bold in candidates:
+        if os.path.exists(regular) and os.path.exists(bold):
+            return {False: regular, True: bold}
+    raise SystemExit(
+        "no Arial or Liberation Sans found: text heights cannot be measured, "
+        "and a guessed width is what pushes a paragraph outside its card."
+    )
+
+
+_FONT_FILES = _font_files()
 _FONT_CACHE: dict = {}
 
 
@@ -236,6 +255,20 @@ def section(slide, x, y, w, title, blocks, *, fill=CARD, pad=0.32,
              bullet=b.get("bullet", False), line=b.get("line", 0.95),
              first=(i == 0))
     return y + h
+
+
+def placed_height(path: str, w: float) -> float:
+    """Height a picture takes when placed at width ``w``.
+
+    Read from the file rather than hard-coded: the two figure heights used to
+    be literals matching the committed PNGs, so re-rendering a figure at a
+    different aspect ratio silently overlapped whatever came next.
+    """
+    from PIL import Image
+
+    with Image.open(path) as im:
+        iw, ih = im.size
+    return w * ih / iw
 
 
 def card(slide, x, y, w, h, fill=CARD):
@@ -343,6 +376,13 @@ def load_numbers() -> dict:
     return n
 
 
+# The results card is as tall as its contents and no taller. 17.55 was set
+# against figures that were 0.43in taller between them, and left the
+# conclusion card 0.8in short of what its text needs -- which is how a third
+# of that card ended up empty while this one carried slack.
+_RESULTS_H = 17.55
+
+
 # ---- the poster -----------------------------------------------------------
 def strip_slide_body(slide) -> None:
     for shp in list(slide.shapes):
@@ -357,9 +397,15 @@ def drop_first_slide(prs) -> None:
 
 
 def build(template: str, out: str) -> None:
+    global _RESULTS_H
     n = load_numbers()
     prs = Presentation(template)
-    drop_first_slide(prs)
+    # The faculty template ships an instructions slide in front of the poster
+    # one. A previously built poster, used as the template to inherit the same
+    # master, has only the one -- and dropping it would leave nothing to draw
+    # on.
+    if len(prs.slides) > 1:
+        drop_first_slide(prs)
     slide = prs.slides[0]
     strip_slide_body(slide)
 
@@ -521,10 +567,10 @@ def _pitfall_blocks(n):
     the controls are the work, not an appendix to it."""
     return [
         {"runs": "On 96 molecules a pure-noise ordering scores 0.67 to 0.78 "
-                 "on a metric whose chance value is 1.0, so 0.9 there is "
-                 "not evidence of anything. Against a bar rebuilt per "
-                 "panel from 1,000 random orderings, 39 of 232 signal "
-                 "scores were noise.",
+                 "on normalised AURC, whose chance value is 1.0 in theory, "
+                 "so 0.9 is not evidence there. Against a bar "
+                 "rebuilt per panel from 1,000 random orderings, 39 of 232 "
+                 "signal scores were noise.",
          "size": 19, "bullet": True, "space_after": 8},
         {"runs": "Multi-task learning looked like +0.021 AUROC on hERG in "
                  "5 of 5 seeds. A control trained on identically filtered "
@@ -544,26 +590,36 @@ def _pitfall_blocks(n):
 
 def _results(slide, x, y, w, n) -> None:
     """Right column: Results/Discussion, then Conclusion/Future Work."""
-    h = 17.55
-    card(slide, x - 0.22, y - 0.20, w + 0.44, h)
-    yy = heading(slide, x, y, w, "Results / Discussion")
+    h = _RESULTS_H
+    # Drawn at y, with the heading inset by the same 0.32 pad section() uses,
+    # so this card's top edge lines up with the Introduction card's across
+    # the gutter. At y - 0.20 it started 5 mm higher, which at A1 reads as a
+    # mistake from across the room.
+    card(slide, x - 0.22, y, w + 0.44, h)
+    yy = heading(slide, x, y + 0.32, w, "Results / Discussion")
 
     _, tf = textbox(slide, x, yy + 0.04, w, 0.75)
     para(tf, "1.  Same endpoint, 21× the molecules — now they separate",
          size=23, bold=True, color=SLATE, space_after=0, first=True)
 
-    slide.shapes.add_picture(f"{RESULTS_DIR}/poster_scaling_resolution_a1.png",
-                             Inches(x), Inches(yy + 0.78), width=Inches(w))
-    yy2 = yy + 0.78 + 3.92 + 0.14
+    fig1 = f"{RESULTS_DIR}/poster_scaling_resolution_a1.png"
+    slide.shapes.add_picture(fig1, Inches(x), Inches(yy + 0.78),
+                             width=Inches(w))
+    yy2 = yy + 0.78 + placed_height(fig1, w) + 0.14
 
+    # Four decimals on the tie, because +0.000 reads as a placeholder rather
+    # than as the measurement it is. A true minus sign, not a hyphen, to match
+    # the \u2212 used in the pitfalls card. One colour across all three: they
+    # are three facets of one result, and three hues invited the reader to
+    # decode a scheme that was never there.
     _stat_row(slide, x, yy2, w, [
-        ("Fingerprints vs GNN", f"{n['tie_diff']:+.3f} ± "
+        ("Fingerprints vs GNN", f"{n['tie_diff']:+.4f} ± "
                                 f"{(n['tie_hi'] - n['tie_lo']) / 2:.3f}",
          "a measured tie", TEAL),
-        ("ChemBERTa-2 deficit", f"{-n['chem_diff']:.3f}",
-         f"p = {n['chem_p']:.4f} after Holm", GOLD),
+        ("ChemBERTa-2 deficit", f"\u2212{abs(n['chem_diff']):.3f}",
+         f"p = {n['chem_p']:.4f} after Holm", TEAL),
         ("95% interval width", f"{n['bench_ci']:.3f} → {n['scale_ci']:.3f}",
-         f"{n['bench_ci'] / n['scale_ci']:.1f}× narrower", SKY),
+         f"{n['bench_ci'] / n['scale_ci']:.1f}× narrower", TEAL),
     ])
     yy2 += 1.62
 
@@ -573,7 +629,7 @@ def _results(slide, x, y, w, n) -> None:
          "The null result was a measurement failure, not a fact about "
          "architectures.", {"bold": True}),
         ("  Ensembling is what rescues the GNN — five seeds move it "
-         "+0.018 against the baseline's +0.005, so a single-seed run would "
+         "+0.018 against the baseline\u2019s +0.005, so a single-seed run would "
          "have given the opposite answer. ", {}),
         (f"Replicated on the three CYP endpoints: fingerprints and the GNN "
          f"tie {n['cyp_ties']} of {n['cyp_tie_n']} times, ChemBERTa-2 is "
@@ -586,9 +642,10 @@ def _results(slide, x, y, w, n) -> None:
     para(tf, "2.  Abstention buys what the architecture could not",
          size=23, bold=True, color=SLATE, space_after=0, first=True)
 
-    slide.shapes.add_picture(f"{RESULTS_DIR}/poster_abstention_signals_a1.png",
-                             Inches(x), Inches(yy2 + 0.72), width=Inches(w))
-    yy2 += 0.72 + 5.04 + 0.12
+    fig2 = f"{RESULTS_DIR}/poster_abstention_signals_a1.png"
+    slide.shapes.add_picture(fig2, Inches(x), Inches(yy2 + 0.72),
+                             width=Inches(w))
+    yy2 += 0.72 + placed_height(fig2, w) + 0.12
 
     _, tf = textbox(slide, x, yy2, w, 2.4)
     para(tf, [
@@ -596,7 +653,7 @@ def _results(slide, x, y, w, n) -> None:
          f"rate {n['err_full']:.3f} → {n['err_half']:.3f} and ", {}),
         ("raises", {"bold": True}),
         (f" AUROC {n['auroc_full']:.3f} → {n['auroc_half']:.3f}, using "
-         f"nothing but the model's own probability — no extra training. ",
+         f"nothing but the model\u2019s own probability — no extra training. ",
          {}),
         ("Plain confidence beats ensemble disagreement in 8 of 8 panels",
          {"bold": True}),
@@ -613,8 +670,8 @@ def _results(slide, x, y, w, n) -> None:
                "imbalanced test set — not of abstention.", {})],
          size=19, color=MUTED, space_after=0, line=0.98)
 
-    y2 = y + h + 0.42
-    return _conclusion(slide, x, y2, w, n)
+    y2 = y + h + 0.32
+    return _conclusion(slide, x, y2, w, n)  # noqa: E501
 
 
 def _stat_row(slide, x, y, w, items) -> None:
@@ -626,47 +683,139 @@ def _stat_row(slide, x, y, w, items) -> None:
         _, tf = textbox(slide, cx + 0.22, y + 0.14, cw - 0.44, 1.16)
         para(tf, label.upper(), size=15, bold=True, color=MUTED,
              space_after=3, first=True)
-        para(tf, value, size=30, bold=True, color=color, space_after=2,
-             font=MONO)
+        # +0.0002 ± 0.009 is 15 monospaced characters and wraps out of the
+        # tile at 30pt, carrying its caption with it.
+        para(tf, value, size=30 if len(value) <= 12 else 25, bold=True,
+             color=color, space_after=2, font=MONO)
         para(tf, note, size=16, color=MUTED, space_after=0)
 
 
+def _conclusion_blocks(n):
+    """The two sub-columns, as block dicts so they can be measured.
+
+    Hand-set heights are what left a third of this card empty: the text was
+    trimmed and the 5.30 inch height next to it was not.
+    """
+    left = [
+        {"runs": [("Test-set size, not architecture", {"bold": True}),
+                  (", produced the null result. Fingerprints and the GNN "
+                   "are equivalent as 5-seed ensembles; ChemBERTa-2 is worse "
+                   "on all four high-resolution endpoints.", {})],
+         "size": 16, "bullet": True, "space_after": 4},
+        # The unqualified sentence above is the one claim on this poster that
+        # went further than FINDINGS.md does: the project explicitly does not
+        # claim ChemBERTa-2 is a bad model, because the MTR checkpoint has its
+        # best benchmark hERG score. Say so here rather than wait to be asked.
+        {"runs": "A verdict on the MLM checkpoint, not on transformers: "
+                 "MTR posts our best benchmark hERG score.",
+         "size": 15, "color": MUTED, "space_after": 7, "line": 0.98},
+        {"runs": [("Pool the families rather than picking one", {"bold": True}),
+                  (f"  — on herg_karim the 15-member ensemble reaches "
+                   f"{n['ens_all']:.4f} against the best single family\u2019s "
+                   f"{n['ens_best']:.4f}, winning {n['cross_wins']} of "
+                   f"{n['cross_n']} contrasts ({n['cross_wins'] - 1} of "
+                   f"{n['cross_n']} under the stricter correction).", {})],
+         "size": 16, "bullet": True, "space_after": 7},
+        {"runs": "Spend the effort on when to abstain, not on the "
+                 "architecture.",
+         "size": 16, "bullet": True, "space_after": 0},
+    ]
+    right = [
+        {"runs": "Conformal prediction, for an abstention rule with a "
+                 "coverage guarantee rather than a measured one.",
+         "size": 16, "bullet": True, "space_after": 7},
+        {"runs": "The remaining 15 ADMET tasks, to test whether the tie "
+                 "holds where the chemistry is less like hERG.",
+         "size": 16, "bullet": True, "space_after": 7},
+        {"runs": "A split that is representative as well as leak-free: "
+                 "ours is singleton scaffolds only, so unusually hard.",
+         "size": 16, "bullet": True, "space_after": 7},
+        # A graph+text fusion model was in the milestone plan. Dropping it
+        # silently is the one thing that would be worse than not building it.
+        {"runs": [("Planned and dropped, with reason:", {"bold": True,
+                                                         "color": GOLD}),
+                  ("  a graph + text fusion model — ChemBERTa-2 is the "
+                   "weakest family wherever the comparison resolves.", {})],
+         "size": 16, "bullet": True, "space_after": 0},
+    ]
+    return left, right
+
+
+QR_W = 0.85
+
+REFERENCES = [
+    ("Data & software.", {"bold": True}),
+    ("  All datasets, splits and the ADMET benchmark group: Therapeutics "
+     "Data Commons, tdcommons.ai — including herg_karim (Karim et al.), "
+     "public benchmarks of published measurements.  ChemBERTa-2: "
+     "DeepChem/ChemBERTa-77M-MLM.  RDKit: standardisation, Morgan "
+     "fingerprints, Bemis–Murcko scaffolds.  XGBoost · PyTorch Geometric · "
+     "Hugging Face Transformers.", {}),
+]
+
+
 def _conclusion(slide, x, y, w, n) -> float:
-    h = 5.30
-    card(slide, x - 0.22, y - 0.20, w + 0.44, h, fill=CARD_WARM)
-    yy = heading(slide, x, y, w, "Conclusion / Future Work", color=SLATE)
-
+    left, right = _conclusion_blocks(n)
     half = (w - 0.5) / 2
-    _, tf = textbox(slide, x, yy + 0.06, half, h - 1.0)
-    para(tf, "What we conclude", size=20, bold=True, color=GOLD,
-         space_after=7, first=True)
-    para(tf, "Test-set size, not architecture, produced the original null "
-             "result. Fingerprints and the GNN are equivalent; ChemBERTa-2 "
-             "is worse on four endpoints.",
-         size=19, bullet=True, space_after=6)
-    para(tf, [("Pool the families rather than picking one", {"bold": True}),
-              (f"  — on herg_karim the 15-member ensemble reaches "
-               f"{n['ens_all']:.4f} against the best single family's "
-               f"{n['ens_best']:.4f}, and across all four endpoints it wins "
-               f"{n['cross_wins']} of {n['cross_n']} contrasts.", {})],
-         size=19, bullet=True, space_after=6)
-    para(tf, "Spend the effort on knowing when to abstain, not on the "
-             "architecture.",
-         size=19, bullet=True, space_after=0)
 
-    _, tf = textbox(slide, x + half + 0.5, yy + 0.06, half, h - 1.0)
-    para(tf, "Future work", size=20, bold=True, color=GOLD, space_after=7,
+    limit = PAGE_H - MARGIN
+    h = limit - y                      # finish level with the left column
+    head_h = 0.32 + 0.62 + 0.06
+    refs_h = estimate_height([{"runs": REFERENCES, "size": 12,
+                               "space_after": 0}], w - 1.70) * FIT_MARGIN
+    band_h = max(refs_h, QR_W)
+    budget = h - head_h - 0.18 - band_h - 0.30
+
+    # Fit the two sub-columns to the space the results card leaves, rather
+    # than asserting a height and hoping. Hand-set sizes are what put the
+    # last bullet on top of the reference line.
+    def _scaled(blocks, s):
+        return [dict(b, size=b.get("size", 16) * s) for b in blocks]
+
+    for scale in (1.0, 0.96, 0.92, 0.88, 0.84, 0.80):
+        title_sz = 20 * scale
+        title_h = title_sz * 0.95 * _line_box() / 72 + 7 / 72
+        cols_h = title_h + max(
+            estimate_height(_scaled(left, scale), half),
+            estimate_height(_scaled(right, scale), half)) * FIT_MARGIN
+        if cols_h <= budget:
+            break
+    else:
+        raise SystemExit(
+            f"the conclusion text does not fit in {budget:.2f}in even at 80% "
+            f"of its type size. Cut text rather than shrink it further."
+        )
+    left, right = _scaled(left, scale), _scaled(right, scale)
+
+    card(slide, x - 0.22, y, w + 0.44, h, fill=CARD_WARM)
+    yy = heading(slide, x, y + 0.32, w, "Conclusion / Future Work",
+                 color=SLATE)
+
+    for cx, title, blocks in ((x, "What we conclude", left),
+                              (x + half + 0.5, "Future work", right)):
+        _, tf = textbox(slide, cx, yy + 0.06, half, cols_h)
+        para(tf, title, size=title_sz, bold=True, color=GOLD, space_after=7,
+             first=True)
+        for b in blocks:
+            para(tf, b["runs"], size=b.get("size", 16),
+                 color=b.get("color", INK), space_after=b.get("space_after", 7),
+                 bullet=b.get("bullet", False), line=b.get("line", 0.95))
+
+    # ---- the band along the foot: sources, and where to find the rest ----
+    band_y = y + h - band_h - 0.30
+    qr = f"{RESULTS_DIR}/poster_qr.png"
+    qr_w = QR_W
+    if os.path.exists(qr):
+        slide.shapes.add_picture(qr, Inches(x + w - qr_w),
+                                 Inches(band_y - 0.06), width=Inches(qr_w))
+        _, tf = textbox(slide, x + w - qr_w - 1.9, band_y + 0.10, 1.80, 0.9)
+        para(tf, "Code, data and the\nfull write-up", size=14, color=MUTED,
+             align=PP_ALIGN.RIGHT, space_after=0, line=1.08, first=True)
+
+    _, tf = textbox(slide, x, band_y, w - 1.70 - qr_w, band_h)
+    para(tf, REFERENCES, size=12, color=MUTED, space_after=0, line=1.04,
          first=True)
-    para(tf, "Conformal prediction, for an abstention rule with a coverage "
-             "guarantee rather than a measured one.",
-         size=19, bullet=True, space_after=6)
-    para(tf, "The remaining 15 ADMET tasks, to test whether the tie holds "
-             "where the chemistry is less like hERG.",
-         size=19, bullet=True, space_after=6)
-    para(tf, "A test split that is representative as well as leak-free: ours "
-             "is singleton scaffolds only, which makes it unusually hard.",
-         size=19, bullet=True, space_after=0)
-    return y - 0.20 + h
+    return y + h
 
 
 def main() -> None:
