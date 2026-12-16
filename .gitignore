@@ -19,3 +19,8 @@ checkpoints/
 # report is built from, and results/preds/ lets a collaborator reproduce every
 # downstream analysis -- paired comparisons, ensembles, calibration,
 # risk-coverage curves -- without a GPU or a 15-minute re-run.
+
+# Personal study material. Kept on disk, never published.
+/docs/STUDY_GUIDE.md
+/docs/POSTER_QA.md
+/docs/POSTER_WALKTHROUGH.md
