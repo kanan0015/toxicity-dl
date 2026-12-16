@@ -165,7 +165,7 @@ is ChemBERTa being 0.060 **worse**. **The decision of whether to answer
 matters more than the choice of model.** That is the project's headline, and
 it is the opposite of what the proposal expected to find.
 
-## 9. Ensemble disagreement is the *worst* of the three signals
+## 9. Ensemble disagreement loses to the model's own predicted probability
 
 The proposal's premise was that ensemble disagreement identifies predictions
 that should not be trusted. It does not — not here, and not compared to simply
